@@ -257,6 +257,12 @@ constexpr auto bypass = "bypass";
 constexpr float smoothingSeconds = 0.020f;
 constexpr float nonlinearSmoothingSeconds = 0.050f;
 constexpr float combFrequencySmoothingSeconds = 0.085f;
+constexpr std::array<const char*, 3> colourIds
+{{
+    "sequencerHue", "sequencerSaturation", "sequencerLuminance"
+}};
+constexpr auto waveformLearnId = "sequencerWaveformAction";
+constexpr auto userWaveformLearnId = "sequencerUserWaveformAction";
 constexpr float maximumDriveGain = 16.0f;
 constexpr int externalDistortionStateBank = 0;
 constexpr int cleanInternalDistortionStateBank = 1;
@@ -271,6 +277,25 @@ constexpr std::array<int, 17> distortionAlgorithmForSortedChoice
     6, 8, 7, 11, 4, 14, 16, 15, 5,
     10, 9, 3, 13, 1, 0, 12, 2
 };
+
+void setActual(juce::AudioProcessorValueTreeState& parameters,
+               const juce::String& id, float value)
+{
+    if (auto* parameter = parameters.getParameter(id))
+    {
+        if (! std::isfinite(value))
+            return;
+        const auto range = parameter->getNormalisableRange();
+        const auto normalised = parameter->convertTo0to1(
+            range.snapToLegalValue(juce::jlimit(range.start, range.end,
+                                                value)));
+        if (parameter->getValue() == normalised)
+            return;
+        parameter->beginChangeGesture();
+        parameter->setValueNotifyingHost(normalised);
+        parameter->endChangeGesture();
+    }
+}
 
 template <typename Float>
 Float shapedResonance(Float resonance, Float shape) noexcept
@@ -319,11 +344,13 @@ DuskAudioProcessor::DuskAudioProcessor()
     for (auto& value : sequencerAnimatedNormalised)
         value.store(-1.0f, std::memory_order_relaxed);
     parameters.state.setProperty("schemaVersion", stateSchemaVersion, nullptr);
-    setSavedParameterState(parameters.copyState());
     getSettingsDirectory().createDirectory();
     getPresetsDirectory().createDirectory();
     getSequencesDirectory().createDirectory();
     getModelsDirectory().createDirectory();
+    loadDefaultInterfacePreferences();
+    setSavedParameterState(parameters.copyState());
+    refreshUserSequences();
     for (auto& event : midiIncoming)
         event.store(0, std::memory_order_relaxed);
     loadMidiMappings();
@@ -347,7 +374,7 @@ void DuskAudioProcessor::loadMidiMappings()
         const auto ccText = line.fromFirstOccurrenceOf("=", false, false).trim();
         if (id.isEmpty() || ccText.isEmpty()
             || ! ccText.containsOnly("0123456789")
-            || parameters.getParameter(id) == nullptr)
+            || ! isMidiLearnTarget(id))
             continue;
         const int cc = ccText.getIntValue();
         if (cc < 0 || cc >= midiCCCount)
@@ -397,7 +424,7 @@ void DuskAudioProcessor::updateMidiCapture()
 
 void DuskAudioProcessor::armMidiLearn(const juce::String& id)
 {
-    if (parameters.getParameter(id) == nullptr)
+    if (! isMidiLearnTarget(id))
         return;
     midiArmAfter = midiLatest.load(std::memory_order_acquire) >> 14;
     midiArmedId = id;
@@ -460,15 +487,10 @@ void DuskAudioProcessor::timerCallback()
             midiMapping[cc] = midiArmedId;
             midiArmedId.clear();
             saveMidiMappings();
-            if (auto* parameter = parameters.getParameter(midiMapping[cc]))
-            {
-                const float value = static_cast<float>(latest & 0x7f)
-                                  / 127.0f;
-                const float snapped = parameter->convertTo0to1(
-                    parameter->convertFrom0to1(value));
-                if (parameter->getValue() != snapped)
-                    parameter->setValueNotifyingHost(snapped);
-            }
+            // Apply the learning event once on the message thread.
+            applyMidiLearnValue(midiMapping[cc],
+                                static_cast<int>(latest & 0x7f));
+            midiConsumed[cc] = latest;
         }
     }
     for (std::size_t cc = 0; cc < midiIncoming.size(); ++cc)
@@ -479,14 +501,244 @@ void DuskAudioProcessor::timerCallback()
         midiConsumed[cc] = event;
         if (midiMapping[cc].isEmpty())
             continue;
-        if (auto* parameter = parameters.getParameter(midiMapping[cc]))
+        applyMidiLearnValue(midiMapping[cc],
+                            static_cast<int>(event & 0x7f));
+    }
+}
+
+bool DuskAudioProcessor::isMidiLearnTarget(const juce::String& id) const
+{
+    return id == waveformLearnId || id == userWaveformLearnId
+        || parameters.getParameter(id) != nullptr;
+}
+
+void DuskAudioProcessor::loadDefaultInterfacePreferences()
+{
+    juce::StringArray lines;
+    lines.addLines(getSettingsDirectory().getChildFile("Settings.ini")
+                       .loadFileAsString());
+    bool inGuiSection = false;
+    for (auto line : lines)
+    {
+        line = line.trim();
+        if (line.startsWithChar('['))
+            inGuiSection = line.equalsIgnoreCase("[GUI]");
+        else if (inGuiSection
+                 && line.upToFirstOccurrenceOf("=", false, false)
+                        .trim().equalsIgnoreCase("ScalePercent"))
+            setEditorZoomPercent(line.fromFirstOccurrenceOf(
+                "=", false, false).trim().getIntValue());
+    }
+
+    const auto xml = juce::XmlDocument::parse(
+        getSettingsDirectory().getChildFile("SequencerColour.xml"));
+    if (xml == nullptr || ! xml->hasTagName("SequencerColour"))
+        return;
+
+    std::array<float, 3> values {};
+    for (std::size_t index = 0; index < values.size(); ++index)
+    {
+        if (! xml->hasAttribute(colourIds[index]))
+            return;
+        const auto value = xml->getDoubleAttribute(colourIds[index]);
+        const auto minimum = index == 2 ? 0.2 : 0.0;
+        if (! std::isfinite(value) || value < minimum - 0.00001
+            || value > 1.0)
+            return;
+        values[index] = static_cast<float>(value);
+    }
+    for (std::size_t index = 0; index < values.size(); ++index)
+        defaultSequencerColour[index].store(values[index]);
+    hasDefaultSequencerColour.store(true);
+    applyDefaultSequencerColour();
+}
+
+bool DuskAudioProcessor::isSequencerColourLocked() const
+{
+    if (! hasDefaultSequencerColour.load())
+        return false;
+    for (std::size_t index = 0; index < colourIds.size(); ++index)
+        if (std::abs(parameters.getRawParameterValue(colourIds[index])->load()
+                     - defaultSequencerColour[index].load()) > 0.00049f)
         {
-            const float value = static_cast<float>(event & 0x7f) / 127.0f;
-            const float snapped = parameter->convertTo0to1(
-                parameter->convertFrom0to1(value));
-            if (parameter->getValue() != snapped)
-                parameter->setValueNotifyingHost(snapped);
+            colourLockSuppressed.store(false);
+            return false;
         }
+    return ! colourLockSuppressed.load();
+}
+
+void DuskAudioProcessor::applyDefaultSequencerColour()
+{
+    if (! hasDefaultSequencerColour.load())
+        return;
+    for (std::size_t index = 0; index < colourIds.size(); ++index)
+        setActual(parameters, colourIds[index],
+                  defaultSequencerColour[index].load());
+}
+
+bool DuskAudioProcessor::toggleSequencerColourLock()
+{
+    if (isSequencerColourLocked())
+    {
+        colourLockSuppressed.store(true);
+        return true;
+    }
+
+    std::array<float, 3> values {};
+    juce::XmlElement xml("SequencerColour");
+    for (std::size_t index = 0; index < values.size(); ++index)
+    {
+        values[index] = parameters.getRawParameterValue(
+            colourIds[index])->load();
+        xml.setAttribute(colourIds[index],
+                         static_cast<double>(values[index]));
+    }
+    const juce::TemporaryFile temporary(
+        getSettingsDirectory().getChildFile("SequencerColour.xml"));
+    if (! xml.writeTo(temporary.getFile())
+        || ! temporary.overwriteTargetFileWithTemporary())
+        return false;
+    for (std::size_t index = 0; index < values.size(); ++index)
+        defaultSequencerColour[index].store(values[index]);
+    hasDefaultSequencerColour.store(true);
+    colourLockSuppressed.store(false);
+    return true;
+}
+
+std::uint32_t DuskAudioProcessor::getSequenceSelectionRevision() noexcept
+{
+    if (resetSequenceSelection.exchange(false))
+    {
+        selectedWaveform = -1;
+        selectedUserSequence.clear();
+        ++sequenceSelectionRevision;
+    }
+    return sequenceSelectionRevision;
+}
+
+void DuskAudioProcessor::refreshUserSequences()
+{
+    (void)getSequenceSelectionRevision();
+    userSequenceRefreshTime = juce::Time::getMillisecondCounter();
+    juce::Array<juce::File> files;
+    getSequencesDirectory().findChildFiles(
+        files, juce::File::findFiles, false, "*.duskseq");
+    std::sort(files.begin(), files.end(),
+        [](const juce::File& left, const juce::File& right)
+        {
+            return left.getFileNameWithoutExtension().compareNatural(
+                       right.getFileNameWithoutExtension(), true) < 0;
+        });
+    if (userSequenceFiles != files)
+    {
+        userSequenceFiles = std::move(files);
+        ++sequenceSelectionRevision;
+    }
+    bool found = false;
+    for (const auto& file : userSequenceFiles)
+        if (file.getFullPathName() == selectedUserSequence)
+        {
+            found = true;
+            break;
+        }
+    if (! found && selectedUserSequence.isNotEmpty())
+    {
+        selectedUserSequence.clear();
+        ++sequenceSelectionRevision;
+    }
+}
+
+void DuskAudioProcessor::selectWaveform(int index)
+{
+    (void)getSequenceSelectionRevision();
+    constexpr int waveformCount = 14;
+    if (index < 0 || index >= waveformCount)
+        return;
+    const bool bipolar = parameters.getRawParameterValue(
+        "sequencerBipolar")->load() >= 0.5f;
+    const auto values = dusk::sequencer::makeWaveform(
+        static_cast<dusk::sequencer::Waveform>(index), bipolar);
+    for (int step = 0; step < dusk::sequencer::stepCount; ++step)
+        setActual(parameters, dusk::sequencer::stepParameterId(step),
+                  values[static_cast<std::size_t>(step)]);
+    selectedWaveform = index;
+    selectedUserSequence.clear();
+    ++sequenceSelectionRevision;
+}
+
+bool DuskAudioProcessor::selectUserSequence(int index)
+{
+    (void)getSequenceSelectionRevision();
+    if (! juce::isPositiveAndBelow(index, userSequenceFiles.size()))
+        return false;
+    const auto file = userSequenceFiles[index];
+    const auto xml = juce::XmlDocument::parse(file);
+    if (xml == nullptr || ! xml->hasTagName("DuskSequence"))
+        return false;
+    if (xml->hasAttribute("gateShort"))
+        setActual(parameters, "sequencerGateShortLength",
+                  static_cast<float>(xml->getDoubleAttribute(
+                      "gateShort", 0.5)));
+    if (xml->hasAttribute("gateLong"))
+        setActual(parameters, "sequencerGateLongLength",
+                  static_cast<float>(xml->getDoubleAttribute(
+                      "gateLong", 0.9)));
+    for (auto* stepElement : xml->getChildWithTagNameIterator("Step"))
+    {
+        const int step = stepElement->getIntAttribute("index", -1);
+        if (! juce::isPositiveAndBelow(step, dusk::sequencer::stepCount))
+            continue;
+        setActual(parameters, dusk::sequencer::stepParameterId(step),
+                  static_cast<float>(stepElement->getDoubleAttribute(
+                      "value", 1.0)));
+        if (stepElement->hasAttribute("gate"))
+            setActual(parameters, dusk::sequencer::gateStepParameterId(step),
+                      static_cast<float>(stepElement->getDoubleAttribute(
+                          "gate", static_cast<double>(static_cast<int>(
+                              dusk::sequencer::GateStepMode::rest)))));
+    }
+    selectedUserSequence = file.getFullPathName();
+    selectedWaveform = -1;
+    ++sequenceSelectionRevision;
+    return true;
+}
+
+void DuskAudioProcessor::applyMidiLearnValue(const juce::String& id,
+                                              int value)
+{
+    (void)getSequenceSelectionRevision();
+    value = juce::jlimit(0, 127, value);
+    if (id == waveformLearnId)
+    {
+        const int index = value * 14 / 128;
+        if (index != selectedWaveform)
+            selectWaveform(index);
+        return;
+    }
+    if (id == userWaveformLearnId)
+    {
+        if (juce::Time::getMillisecondCounter() - userSequenceRefreshTime
+                >= 1000u)
+            refreshUserSequences();
+        const int count = userSequenceFiles.size();
+        if (count == 0)
+            return;
+        const auto index = static_cast<int>(
+            static_cast<std::int64_t>(value) * count / 128);
+        if (userSequenceFiles[index].getFullPathName()
+                != selectedUserSequence)
+            selectUserSequence(index);
+        return;
+    }
+    if (auto* parameter = parameters.getParameter(id))
+    {
+        const float snapped = parameter->convertTo0to1(
+            parameter->convertFrom0to1(static_cast<float>(value) / 127.0f));
+        if (parameter->getValue() != snapped)
+            parameter->setValueNotifyingHost(snapped);
+        if (id == colourIds[0] || id == colourIds[1]
+            || id == colourIds[2])
+            (void)isSequencerColourLocked();
     }
 }
 
@@ -603,9 +855,16 @@ juce::Result DuskAudioProcessor::loadPresetFromFile(
         return juce::Result::fail(
             "This preset does not use the current Dusk schema.");
 
+    const bool keepDefaultColour = isSequencerColourLocked();
     restored.removeProperty("currentPresetPath", nullptr);
+    restored.removeProperty("editorZoomPercent", nullptr);
+    restored.removeProperty("colourLockSuppressed", nullptr);
     setSavedParameterState(restored);
     parameters.replaceState(restored);
+    colourLockSuppressed.store(false);
+    if (keepDefaultColour)
+        applyDefaultSequencerColour();
+    resetSequenceSelection.store(true);
     parameters.state.setProperty(
         "currentPresetPath", presetFile.getFullPathName(), nullptr);
     pendingProcessingReset.store(true, std::memory_order_release);
@@ -5479,6 +5738,10 @@ void DuskAudioProcessor::processBlock(
 void DuskAudioProcessor::getStateInformation(juce::MemoryBlock& destination)
 {
     auto state = parameters.copyState();
+    state.setProperty("editorZoomPercent", getEditorZoomPercent(), nullptr);
+    (void)isSequencerColourLocked();
+    state.setProperty("colourLockSuppressed",
+                      colourLockSuppressed.load(), nullptr);
     state.setProperty("schemaVersion", stateSchemaVersion, nullptr);
     if (const auto xml = state.createXml())
         copyXmlToBinary(*xml, destination);
@@ -5493,8 +5756,17 @@ void DuskAudioProcessor::setStateInformation(const void* data, int size)
     if (static_cast<int>(state.getProperty("schemaVersion", 0))
         != stateSchemaVersion)
         return;
+    if (state.hasProperty("editorZoomPercent"))
+        setEditorZoomPercent(static_cast<int>(
+            state.getProperty("editorZoomPercent")));
+    state.removeProperty("editorZoomPercent", nullptr);
+    const bool suppressColourLock = static_cast<bool>(
+        state.getProperty("colourLockSuppressed", false));
+    state.removeProperty("colourLockSuppressed", nullptr);
     setSavedParameterState(state);
     parameters.replaceState(state);
+    colourLockSuppressed.store(suppressColourLock);
+    resetSequenceSelection.store(true);
     pendingProcessingReset.store(true, std::memory_order_release);
 }
 

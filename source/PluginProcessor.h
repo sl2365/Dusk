@@ -44,6 +44,31 @@ public:
     // MIDI learn is stored outside preset state. The audio thread only
     // captures CC bytes; mapping edits and host notifications run on the
     // message thread.
+    bool isMidiLearnTarget(const juce::String& id) const;
+    int getEditorZoomPercent() const noexcept
+    {
+        return editorZoomPercent.load(std::memory_order_relaxed);
+    }
+    void setEditorZoomPercent(int percent) noexcept
+    {
+        editorZoomPercent.store(juce::jlimit(75, 300, percent),
+                                std::memory_order_relaxed);
+    }
+    bool isSequencerColourLocked() const;
+    bool toggleSequencerColourLock();
+    void refreshUserSequences();
+    const juce::Array<juce::File>& getUserSequenceFiles() const noexcept
+    {
+        return userSequenceFiles;
+    }
+    std::uint32_t getSequenceSelectionRevision() noexcept;
+    int getSelectedWaveform() const noexcept { return selectedWaveform; }
+    juce::String getSelectedUserSequence() const
+    {
+        return selectedUserSequence;
+    }
+    void selectWaveform(int index);
+    bool selectUserSequence(int index);
     void armMidiLearn(const juce::String& id);
     void cancelMidiLearn();
     void clearMidiLearn(const juce::String& id);
@@ -215,6 +240,20 @@ private:
     void updateMidiCapture();
     void loadMidiMappings();
     void saveMidiMappings() const;
+    std::atomic<int> editorZoomPercent { 100 };
+    std::array<std::atomic<float>, 3> defaultSequencerColour {};
+    std::atomic<bool> hasDefaultSequencerColour { false };
+    mutable std::atomic<bool> colourLockSuppressed { false };
+    void loadDefaultInterfacePreferences();
+    void applyDefaultSequencerColour();
+    void applyMidiLearnValue(const juce::String&, int value);
+    // Message-thread-only action selections; the actual steps live in APVTS.
+    juce::Array<juce::File> userSequenceFiles;
+    int selectedWaveform = -1;
+    juce::String selectedUserSequence;
+    juce::uint32 userSequenceRefreshTime = 0;
+    std::uint32_t sequenceSelectionRevision = 0;
+    std::atomic<bool> resetSequenceSelection { false };
 
     static constexpr int stateSchemaVersion = 27;
     static constexpr int filterEngineCount = 2;

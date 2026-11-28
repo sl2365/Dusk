@@ -1,5 +1,23 @@
 # Dusk Changelog
 
+## 1.29.1 — Transform-Style Radio Selectors — 28 November 2026
+
+- Changed the Comb Mode and distortion Placement radio selectors to Transform's compact ring-and-dot design.
+- Selected items now use a dark centre, amber outline, subtle amber glow and small amber centre dot; unselected items retain the matching grey ring.
+- Matched Transform's 10-pixel radio diameter, LED column and compact bold label treatment while keeping Dusk's existing panel positions and spacing.
+- Parameters, automation, MIDI Learn, presets, filter DSP, sequencer behavior and Resources remain unchanged.
+
+## 1.29.0 — Instance Zoom, Colour Lock and Waveform MIDI Learn — 28 November 2026
+
+- Matched Transform v1.43.25's instance-scoped GUI Zoom behavior: the current 75–300% zoom is saved in DAW state, while only the explicit `Set as Default` menu command changes the global default.
+- Retained Dusk's compact `GUI Zoom` popup, 75-pixel minimum width, 19-pixel rows, Theme-coloured border, exact logo-width target, hand cursor, click-to-toggle behavior and focus-loss dismissal.
+- Added one yellow/grey sequencer colour padlock beside LUM. Locking saves the current HUE, SAT and LUM as the global default and protects it from effect presets; moving away unlocks it and returning to the saved values relights it.
+- Kept the saved colour outside presets while preserving each DAW instance's actual HSL values and explicit unlocked-at-default state.
+- Extended MIDI Learn to the WAVEFORM and USER dropdowns with their existing rectangular outlines and bottom-centred CC badges.
+- Mapped the full CC range across each selector, safely handled an empty or changing USER list, avoided duplicate loads and synchronized both dropdown text and the sequencer graph.
+- Moved WAVEFORM generation, USER sequence loading and their host parameter notifications into the processor's message-thread MIDI drain so assignments work with the editor closed and no file or notification work occurs on the audio thread.
+- Retained the shared one-item stepped mouse-wheel behavior and left filter DSP, parameter IDs, preset schema, Resources and unrelated GUI behavior unchanged.
+
 ## 1.28.31 — Sequencer Scrolling Build Fix — 28 November 2026
 
 - Fixed the MSVC C3535/C2440 compilation failure caused by mixing stepped and standard ComboBox pointers in an implicitly typed initializer list.

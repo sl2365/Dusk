@@ -453,6 +453,7 @@ private:
     Dial* browserMixDial = nullptr;
     std::unique_ptr<juce::Drawable> logoDrawable;
     juce::ToggleButton logoMenuButton;
+    bool zoomMenuOpen = false;
     juce::Label versionLabel;
     SteppedComboBox routingBox;
     SteppedComboBox filter1ArchitectureBox;
@@ -611,8 +612,9 @@ private:
     void returnKeyPressed(int) override;
     void selectedRowsChanged(int) override;
     void timerCallback() override;
-    void saveInterfaceSettings() const;
+    void saveInterfaceSettings(bool setZoomDefault = false) const;
 
+    bool zoomTrackingReady = false;
     int observedEditorWidth = designWidth;
     double observedThemeValue = 100.0;
     int stableSettingsTicks = 0;

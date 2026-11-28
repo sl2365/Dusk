@@ -1970,6 +1970,25 @@ public:
         for (auto* component : components)
             addAndMakeVisible(component);
 
+        colourLockButton.setName("Colour Lock");
+        colourLockButton.getProperties().set("mixLockIcon", true);
+        colourLockButton.getProperties().set(
+            "activeColour", knobIndicatorColour.toString());
+        colourLockButton.setTooltip(
+            "Save the current HSL colour as default, or unlock to use preset colours.");
+        colourLockButton.setClickingTogglesState(false);
+        colourLockButton.onClick = [this]
+        {
+            const bool saved = processor.toggleSequencerColourLock();
+            colourLockButton.setToggleState(
+                processor.isSequencerColourLocked(),
+                juce::dontSendNotification);
+            if (! saved && showHelp)
+                showHelp(
+                    "COLOUR LOCK | Could not save the default colour.");
+        };
+        addAndMakeVisible(colourLockButton);
+
         hostSync.setButtonText("HOST SYNC");
         enabledButton.setButtonText("ON");
         bipolarButton.setButtonText("UNIPOLAR +");
@@ -2136,8 +2155,8 @@ public:
         {
             const int selected = waveformBox.getSelectedItemIndex();
             if (selected >= 0)
-                grid.applyWaveform(
-                    static_cast<dusk::sequencer::Waveform>(selected));
+                processor.selectWaveform(selected);
+            syncSequenceSelectors();
         };
 
         directionBox.addItemList(
@@ -2155,6 +2174,10 @@ public:
             box->setScrollWheelEnabled(true);
             box->getProperties().set("compactClosedCombo", true);
         }
+        waveformBox.getProperties().set(
+            "midiLearnId", "sequencerWaveformAction");
+        userSequenceBox.getProperties().set(
+            "midiLearnId", "sequencerUserWaveformAction");
         directionBox.getProperties().set(
             "midiLearnId", "sequencerDirection");
         hostSync.getProperties().set(
@@ -2365,6 +2388,9 @@ public:
         userSequenceBox.setTextWhenNothingSelected("USER");
         userSequenceBox.onChange = [this] { loadSelectedUserSequence(); };
         refreshUserSequences();
+        colourLockButton.setToggleState(
+            processor.isSequencerColourLocked(),
+            juce::dontSendNotification);
         updateAccent();
     }
 
@@ -2457,6 +2483,10 @@ public:
             syncPolarityFromParameters();
         if (! updatingGateModeParameter)
             syncGateModeFromParameter();
+        syncSequenceSelectors();
+        colourLockButton.setToggleState(
+            processor.isSequencerColourLocked(),
+            juce::dontSendNotification);
         grid.repaint();
         targets.repaint();
         updateAnimatedControls();
@@ -2519,6 +2549,7 @@ public:
         colourSlider.setBounds(781, 29, 30, 30);
         saturationSlider.setBounds(819, 29, 30, 30);
         luminanceSlider.setBounds(857, 29, 30, 30);
+        colourLockButton.setBounds(885, 10, 14, 14);
         enabledButton.setBounds(17, 88, 37, 24);
         bipolarButton.setBounds(56, 88, 84, 24);
         attackLabel.setBounds(16, 118, 68, 13);
@@ -2795,6 +2826,9 @@ private:
 
     void updateAccent()
     {
+        colourLockButton.setToggleState(
+            processor.isSequencerColourLocked(),
+            juce::dontSendNotification);
         // Target labels and the three colour controls must remain readable.
         // LUM deliberately affects only the step display.
         accent = juce::Colour::fromHSV(
@@ -2852,63 +2886,53 @@ private:
         update(longGateSlider, "sequencerGateLongLength");
     }
 
+    void syncSequenceSelectors(bool force = false)
+    {
+        const auto revision = processor.getSequenceSelectionRevision();
+        if (! force && sequenceSelectionRevision == revision)
+            return;
+        sequenceSelectionRevision = revision;
+        const auto& files = processor.getUserSequenceFiles();
+        if (userSequenceFiles != files)
+        {
+            userSequenceFiles = files;
+            userSequenceBox.clear(juce::dontSendNotification);
+            for (int index = 0; index < userSequenceFiles.size(); ++index)
+                userSequenceBox.addItem(
+                    userSequenceFiles[index].getFileNameWithoutExtension(),
+                    index + 1);
+            userSequenceBox.setTextWhenNothingSelected("USER");
+        }
+
+        const int waveform = processor.getSelectedWaveform();
+        if (waveformBox.getSelectedItemIndex() != waveform)
+            waveformBox.setSelectedItemIndex(
+                waveform, juce::dontSendNotification);
+
+        int userIndex = -1;
+        const auto selected = processor.getSelectedUserSequence();
+        for (int index = 0; index < userSequenceFiles.size(); ++index)
+            if (userSequenceFiles[index].getFullPathName() == selected)
+            {
+                userIndex = index;
+                break;
+            }
+        if (userSequenceBox.getSelectedItemIndex() != userIndex)
+            userSequenceBox.setSelectedItemIndex(
+                userIndex, juce::dontSendNotification);
+    }
+
     void refreshUserSequences()
     {
-        const auto selectedText = userSequenceBox.getText();
-        userSequenceFiles.clear();
-        const auto directory = DuskAudioProcessor::getSequencesDirectory();
-        directory.createDirectory();
-        directory.findChildFiles(userSequenceFiles, juce::File::findFiles,
-                                 false, "*.duskseq");
-        std::sort(userSequenceFiles.begin(), userSequenceFiles.end(),
-            [](const juce::File& left, const juce::File& right)
-            {
-                return left.getFileNameWithoutExtension().compareNatural(
-                           right.getFileNameWithoutExtension(), true) < 0;
-            });
-        userSequenceBox.clear(juce::dontSendNotification);
-        for (int index = 0; index < userSequenceFiles.size(); ++index)
-            userSequenceBox.addItem(
-                userSequenceFiles[index].getFileNameWithoutExtension(),
-                index + 1);
-        userSequenceBox.setTextWhenNothingSelected(
-            selectedText.isNotEmpty() ? selectedText : "USER");
+        processor.refreshUserSequences();
+        syncSequenceSelectors(true);
     }
 
     void loadSelectedUserSequence()
     {
-        const int index = userSequenceBox.getSelectedId() - 1;
-        if (! juce::isPositiveAndBelow(index, userSequenceFiles.size()))
-            return;
-        const auto xml = juce::XmlDocument::parse(userSequenceFiles[index]);
-        if (xml == nullptr || ! xml->hasTagName("DuskSequence"))
-            return;
-        if (xml->hasAttribute("gateShort"))
-            shortGateSlider.setValue(
-                xml->getDoubleAttribute("gateShort", 0.50),
-                juce::sendNotificationSync);
-        if (xml->hasAttribute("gateLong"))
-            longGateSlider.setValue(
-                xml->getDoubleAttribute("gateLong", 0.90),
-                juce::sendNotificationSync);
-        for (auto* stepElement : xml->getChildWithTagNameIterator("Step"))
-        {
-            const int step = stepElement->getIntAttribute("index", -1);
-            if (! juce::isPositiveAndBelow(step,
-                                           dusk::sequencer::stepCount))
-                continue;
-            setParameterActualValue(processor.parameters.getParameter(
-                dusk::sequencer::stepParameterId(step)),
-                static_cast<float>(stepElement->getDoubleAttribute("value", 1.0)));
-            if (stepElement->hasAttribute("gate"))
-                setParameterActualValue(processor.parameters.getParameter(
-                    dusk::sequencer::gateStepParameterId(step)),
-                    static_cast<float>(stepElement->getDoubleAttribute(
-                        "gate", static_cast<double>(
-                            static_cast<int>(
-                                dusk::sequencer::GateStepMode::rest)))));
-        }
-        grid.repaint();
+        processor.selectUserSequence(
+            userSequenceBox.getSelectedItemIndex());
+        syncSequenceSelectors(true);
     }
 
     void saveUserSequence()
@@ -2972,6 +2996,7 @@ private:
     juce::ToggleButton animateButton;
     juce::ToggleButton gateModeButton;
     juce::ToggleButton rangeLinkButton;
+    juce::ToggleButton colourLockButton;
     SteppedComboBox waveformBox;
     SteppedComboBox userSequenceBox;
     juce::ComboBox directionBox;
@@ -3011,6 +3036,7 @@ private:
         moveAttachment, colourAttachment, saturationAttachment,
         luminanceAttachment, shortGateAttachment, longGateAttachment;
     juce::Array<juce::File> userSequenceFiles;
+    std::uint32_t sequenceSelectionRevision = 0;
     std::unique_ptr<juce::FileChooser> sequenceFileChooser;
     juce::Colour accent { 0xff34d6c6 };
     int linkedRangeLength = dusk::sequencer::stepCount - 1;
@@ -4334,10 +4360,19 @@ void DuskAudioProcessorEditor::LookAndFeel::drawToggleButton(
         return;
     }
 
-    g.setColour(active ? activeColour : juce::Colour(0xff343940));
+    // Compact filter selectors use Transform's radio treatment: a dark
+    // centre, grey/amber ring and a small amber dot for the selected item.
+    g.setColour(compactFilterRadio
+        ? juce::Colour(0xff24282e)
+        : (active ? activeColour : juce::Colour(0xff343940)));
     g.fillEllipse(ledBounds);
     g.setColour(active ? activeColour.brighter(0.30f) : juce::Colour(0xff596069));
     g.drawEllipse(ledBounds, 1.0f);
+    if (compactFilterRadio && active)
+    {
+        g.setColour(activeColour);
+        g.fillEllipse(ledBounds.reduced(2.5f));
+    }
 
     g.setColour(button.isEnabled()
         ? button.findColour(juce::ToggleButton::textColourId)
@@ -4437,7 +4472,7 @@ public:
         {
             if (id.isEmpty() || ! component.isShowing()
                 || ! component.isEnabled()
-                || editor.processor.parameters.getParameter(id) == nullptr)
+                || ! editor.processor.isMidiLearnTarget(id))
                 return;
             auto bounds = getLocalArea(&component, local).toFloat();
             if (bounds.isEmpty())
@@ -4529,10 +4564,15 @@ public:
         {
             editor.processor.armMidiLearn(id);
             const auto* parameter = editor.processor.parameters.getParameter(id);
+            const auto targetName = parameter != nullptr
+                ? parameter->getName(64)
+                : id == "sequencerWaveformAction"
+                    ? juce::String("WAVEFORM")
+                    : id == "sequencerUserWaveformAction"
+                        ? juce::String("USER") : id;
             editor.information.setText(
                 "MIDI LEARN | Move a MIDI controller for "
-                    + (parameter != nullptr ? parameter->getName(64) : id)
-                    + ".",
+                    + targetName + ".",
                 juce::dontSendNotification);
         }
         refresh();
@@ -4636,7 +4676,7 @@ DuskAudioProcessorEditor::DuskAudioProcessorEditor(DuskAudioProcessor& p)
     logoMenuButton.onClick = [this] { showLogoZoomMenu(); };
     content.addAndMakeVisible(logoMenuButton);
 
-    versionLabel.setText("v1.28.31", juce::dontSendNotification);
+    versionLabel.setText("v1.29.1", juce::dontSendNotification);
     versionLabel.setJustificationType(juce::Justification::centred);
     versionLabel.setColour(juce::Label::textColourId, knobIndicatorColour);
     versionLabel.setFont(juce::Font(juce::FontOptions(8.5f,
@@ -5830,8 +5870,8 @@ DuskAudioProcessorEditor::DuskAudioProcessorEditor(DuskAudioProcessor& p)
                 contextHelpTitleProperty, "Comb Mode");
             button.getProperties().set("midiLearnId", parameterId);
             button.getProperties().set("compactFilterRadio", true);
-            button.getProperties().set("fixedLedCentreX", 7.0f);
-            button.getProperties().set("ledDiameter", 8.0f);
+            button.getProperties().set("fixedLedCentreX", 9.0f);
+            button.getProperties().set("ledDiameter", 10.0f);
             button.getProperties().set(
                 "activeColour", linkLedColour.toString());
             button.setColour(
@@ -5878,8 +5918,8 @@ DuskAudioProcessorEditor::DuskAudioProcessorEditor(DuskAudioProcessor& p)
                 contextHelpTitleProperty, "Placement");
             button.getProperties().set("midiLearnId", parameterId);
             button.getProperties().set("compactFilterRadio", true);
-            button.getProperties().set("fixedLedCentreX", 7.0f);
-            button.getProperties().set("ledDiameter", 8.0f);
+            button.getProperties().set("fixedLedCentreX", 9.0f);
+            button.getProperties().set("ledDiameter", 10.0f);
             button.getProperties().set(
                 "activeColour", linkLedColour.toString());
             button.setColour(
@@ -6279,7 +6319,7 @@ DuskAudioProcessorEditor::DuskAudioProcessorEditor(DuskAudioProcessor& p)
     content.addAndMakeVisible(randomButton);
 
     information.setText(
-        "DUSK 1.28.31 | Sequencer menu scrolling build fix.",
+        "DUSK 1.29.1 | Transform-style filter radio selectors.",
         juce::dontSendNotification);
     information.setColour(juce::Label::textColourId,
                           juce::Colours::lightgrey);
@@ -6337,10 +6377,12 @@ DuskAudioProcessorEditor::DuskAudioProcessorEditor(DuskAudioProcessor& p)
     updateFilterControlEnablement();
     setResizable(true, true);
     updateEditorResizeLimits();
-    const float scale = static_cast<float>(storedSettings.scalePercent) * 0.01f;
+    const float scale = static_cast<float>(
+        processor.getEditorZoomPercent()) * 0.01f;
     setSize(juce::roundToInt(static_cast<float>(designWidth) * scale),
             juce::roundToInt(static_cast<float>(activeDesignHeight()) * scale));
     observedEditorWidth = getWidth();
+    zoomTrackingReady = true;
     observedThemeValue = themeDial->slider.getValue();
     saveInterfaceSettings();
     startTimerHz(30);
@@ -6349,6 +6391,8 @@ DuskAudioProcessorEditor::DuskAudioProcessorEditor(DuskAudioProcessor& p)
 DuskAudioProcessorEditor::~DuskAudioProcessorEditor()
 {
     stopTimer();
+    if (zoomMenuOpen)
+        juce::PopupMenu::dismissAllActiveMenus();
     processor.cancelMidiLearn();
     midiLearnOverlay.reset();
     saveInterfaceSettings();
@@ -7577,6 +7621,14 @@ juce::Rectangle<float> DuskAudioProcessorEditor::renderedLogoBounds() const
 
 void DuskAudioProcessorEditor::showLogoZoomMenu()
 {
+    if (zoomMenuOpen)
+    {
+        // The completion callback clears this after either a selection or
+        // the focus-loss dismissal caused by toggling the logo again.
+        juce::PopupMenu::dismissAllActiveMenus();
+        return;
+    }
+    zoomMenuOpen = true;
     const int currentPercent = juce::jlimit(
         75, 300, juce::roundToInt(
             100.0f * static_cast<float>(getWidth())
@@ -7591,6 +7643,8 @@ void DuskAudioProcessorEditor::showLogoZoomMenu()
         menu.addItem(percent, juce::String(percent) + "%", true,
                      currentPercent == percent);
     }
+    menu.addSeparator();
+    menu.addItem(1001, "Set as Default");
     juce::Component::SafePointer<DuskAudioProcessorEditor> safeThis(this);
     menu.showMenuAsync(
         juce::PopupMenu::Options()
@@ -7603,21 +7657,26 @@ void DuskAudioProcessorEditor::showLogoZoomMenu()
             .withStandardItemHeight(19),
         [safeThis](int result)
         {
-            if (safeThis != nullptr && result >= 75 && result <= 300)
+            if (safeThis == nullptr)
+                return;
+            safeThis->zoomMenuOpen = false;
+            if (result >= 75 && result <= 300)
                 safeThis->setZoomPercent(result);
+            else if (result == 1001)
+                safeThis->saveInterfaceSettings(true);
         });
 }
 
 void DuskAudioProcessorEditor::setZoomPercent(int requestedPercent)
 {
-    const int percent = juce::jlimit(75, 300, requestedPercent);
+    processor.setEditorZoomPercent(requestedPercent);
+    const int percent = processor.getEditorZoomPercent();
     const float scale = static_cast<float>(percent) * 0.01f;
     setSize(juce::roundToInt(static_cast<float>(designWidth) * scale),
             juce::roundToInt(static_cast<float>(activeDesignHeight()) * scale));
     observedEditorWidth = getWidth();
     stableSettingsTicks = 0;
     settingsDirty = false;
-    saveInterfaceSettings();
     resized();
     information.setText(
         "GUI ZOOM | " + juce::String(percent) + "%\n"
@@ -9744,6 +9803,10 @@ void DuskAudioProcessorEditor::paint(juce::Graphics& g)
 
 void DuskAudioProcessorEditor::resized()
 {
+    if (zoomTrackingReady)
+        processor.setEditorZoomPercent(juce::roundToInt(
+            100.0f * static_cast<float>(getWidth())
+                / static_cast<float>(designWidth)));
     const int designHeight = activeDesignHeight();
     content.setTransform(juce::AffineTransform());
     content.setBounds(0, 0, designWidth, designHeight);
@@ -10186,6 +10249,13 @@ void DuskAudioProcessorEditor::timerCallback()
             updatePresetNavigationDisplay();
     }
 
+    // A host can restore this instance while its editor remains open.
+    const int currentZoom = juce::roundToInt(
+        100.0f * static_cast<float>(getWidth())
+            / static_cast<float>(designWidth));
+    if (processor.getEditorZoomPercent() != currentZoom)
+        setZoomPercent(processor.getEditorZoomPercent());
+
     const int currentWidth = getWidth();
     const double currentTheme = themeDial != nullptr
         ? themeDial->slider.getValue() : 100.0;
@@ -10205,14 +10275,17 @@ void DuskAudioProcessorEditor::timerCallback()
     }
 }
 
-void DuskAudioProcessorEditor::saveInterfaceSettings() const
+void DuskAudioProcessorEditor::saveInterfaceSettings(
+    bool setZoomDefault) const
 {
     const auto directory = DuskAudioProcessor::getSettingsDirectory();
     if (! directory.isDirectory() && directory.createDirectory().failed())
         return;
-    const int scalePercent = juce::jlimit(
-        75, 300, juce::roundToInt(100.0f * static_cast<float>(getWidth())
-                                  / static_cast<float>(designWidth)));
+    // Ordinary resizing and unrelated preference writes do not change the
+    // global default. Only the explicit menu command does that.
+    const int scalePercent = setZoomDefault
+        ? processor.getEditorZoomPercent()
+        : loadInterfaceSettings().scalePercent;
     const double themePercent = themeDial != nullptr
         ? juce::jlimit(0.0, 100.0, themeDial->slider.getValue()) : 100.0;
     juce::String text;
