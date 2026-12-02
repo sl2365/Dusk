@@ -45,6 +45,7 @@ public:
     // captures CC bytes; mapping edits and host notifications run on the
     // message thread.
     bool isMidiLearnTarget(const juce::String& id) const;
+    void nudgeSequencerPattern(bool gates, int displacement);
     int getEditorZoomPercent() const noexcept
     {
         return editorZoomPercent.load(std::memory_order_relaxed);
@@ -227,6 +228,11 @@ public:
 private:
     static constexpr int midiCCCount = 120;
     std::array<std::atomic<std::uint64_t>, midiCCCount> midiIncoming {};
+    // First captured position for a restored mapping, even if several CCs
+    // arrive before the first timer update. Published before midiIncoming.
+    static_assert(std::atomic<int>::is_always_lock_free,
+                  "MIDI capture must be lock-free");
+    std::array<std::atomic<int>, midiCCCount> midiFirstValue {};
     std::array<std::uint64_t, midiCCCount> midiConsumed {};
     std::array<juce::String, midiCCCount> midiMapping {};
     std::atomic<std::uint64_t> midiLatest { 0 };

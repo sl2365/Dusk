@@ -1,5 +1,14 @@
 # Dusk Changelog
 
+## 1.30.0 — Template Consistency and Preset Safety — 2 December 2026
+
+- Matched Template v0.1.28's absolute MIDI Learn actions for the shared STEPS and GATE nudge arrow pairs. One signed CC position change now equals one circular sequencer-cell move, including exact larger changes, persistence and editor-closed operation; learning establishes the baseline without rotating the pattern.
+- Changed Sequencer Target Depth rings and amount arcs to the same underlying indigo accent used by Dusk's Theme colour bar, independently of the sequencer HUE, SAT and LUM colour.
+- Applied the shared restricted LED-and-label hit testing to Comb Mode, Placement, HOST SYNC, ON, polarity, ANIMATE and Gate Mode controls. Only the painted LED-to-label span is interactive while the existing layout bounds remain unchanged.
+- Added the shared asynchronous Overwrite/Cancel warning before Save or Save As replaces an existing preset. Cancel, Escape and dialog dismissal leave the file, current selection and saved reset baseline unchanged.
+- Changed the preset-list context menu to exactly Copy, Paste, separator and Delete. Delete uses its own confirmation and moves the selected preset to the system Recycle Bin or Trash, including correct Favourites and current-preset cleanup.
+- Updated all version metadata to 1.30.0. Filter DSP, parameters, Models, sequencer playback, layouts and Resources remain unchanged.
+
 ## 1.29.1 — Transform-Style Radio Selectors — 28 November 2026
 
 - Changed the Comb Mode and distortion Placement radio selectors to Transform's compact ring-and-dot design.

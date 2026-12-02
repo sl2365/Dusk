@@ -1,6 +1,7 @@
 #include "PluginProcessor.h"
 #include "DuskFilterTypes.h"
 #include "PluginEditor.h"
+#include "InterfaceStateLogic.h"
 #include <algorithm>
 #include <cmath>
 #include <iterator>
@@ -263,6 +264,8 @@ constexpr std::array<const char*, 3> colourIds
 }};
 constexpr auto waveformLearnId = "sequencerWaveformAction";
 constexpr auto userWaveformLearnId = "sequencerUserWaveformAction";
+constexpr auto stepNudgeLearnId = "sequencerStepNudge";
+constexpr auto gateNudgeLearnId = "sequencerGateNudge";
 constexpr float maximumDriveGain = 16.0f;
 constexpr int externalDistortionStateBank = 0;
 constexpr int cleanInternalDistortionStateBank = 1;
@@ -324,6 +327,11 @@ float onePoleCoefficient(float cutoffHz, double sampleRate) noexcept
     return std::exp(-juce::MathConstants<float>::twoPi * safeCutoff
                     / static_cast<float>(safeRate));
 }
+
+bool isSequencerNudge(const juce::String& id)
+{
+    return id == stepNudgeLearnId || id == gateNudgeLearnId;
+}
 }
 
 int DuskAudioProcessor::distortionAlgorithmForChoice(int choice) noexcept
@@ -353,6 +361,8 @@ DuskAudioProcessor::DuskAudioProcessor()
     refreshUserSequences();
     for (auto& event : midiIncoming)
         event.store(0, std::memory_order_relaxed);
+    for (auto& first : midiFirstValue)
+        first.store(0, std::memory_order_relaxed);
     loadMidiMappings();
     updateMidiCapture();
 }
@@ -461,11 +471,14 @@ void DuskAudioProcessor::captureMidiCC(const juce::MidiBuffer& midi) noexcept
         const int cc = event.data[1] & 0x7f;
         if (cc >= midiCCCount)
             continue;
+        const int value = event.data[2] & 0x7f;
+        const auto index = static_cast<std::size_t>(cc);
+        if (midiIncoming[index].load(std::memory_order_relaxed) == 0)
+            midiFirstValue[index].store(value, std::memory_order_relaxed);
         const auto packed = (++midiSerial << 14)
             | (static_cast<std::uint64_t>(cc) << 7)
-            | static_cast<std::uint64_t>(event.data[2] & 0x7f);
-        midiIncoming[static_cast<std::size_t>(cc)].store(
-            packed, std::memory_order_release);
+            | static_cast<std::uint64_t>(value);
+        midiIncoming[index].store(packed, std::memory_order_release);
         midiLatest.store(packed, std::memory_order_release);
     }
 }
@@ -487,18 +500,37 @@ void DuskAudioProcessor::timerCallback()
             midiMapping[cc] = midiArmedId;
             midiArmedId.clear();
             saveMidiMappings();
-            // Apply the learning event once on the message thread.
-            applyMidiLearnValue(midiMapping[cc],
-                                static_cast<int>(latest & 0x7f));
-            midiConsumed[cc] = latest;
+            // The learning gesture sets the starting position without moving
+            // the pattern. Subsequent messages use their exact signed change.
+            if (isSequencerNudge(midiMapping[cc]))
+                midiConsumed[cc] = latest;
+            else
+                // Preserve the existing behaviour for absolute controls.
+                applyMidiLearnValue(midiMapping[cc],
+                                    static_cast<int>(latest & 0x7f));
         }
     }
     for (std::size_t cc = 0; cc < midiIncoming.size(); ++cc)
     {
         const auto event = midiIncoming[cc].load(std::memory_order_acquire);
-        if (event == midiConsumed[cc])
+        const auto previous = midiConsumed[cc];
+        if (event == previous)
             continue;
         midiConsumed[cc] = event;
+        if (isSequencerNudge(midiMapping[cc]))
+        {
+            // Absolute differences telescope: intermediate positions can be
+            // coalesced without losing any net circular displacement.
+            const int before = previous == 0
+                ? midiFirstValue[cc].load(std::memory_order_relaxed)
+                : static_cast<int>(previous & 0x7f);
+            const int shift = dca::interfaceState::absoluteNudgeDelta(
+                before, static_cast<int>(event & 0x7f));
+            if (shift != 0)
+                nudgeSequencerPattern(
+                    midiMapping[cc] == gateNudgeLearnId, shift);
+            continue;
+        }
         if (midiMapping[cc].isEmpty())
             continue;
         applyMidiLearnValue(midiMapping[cc],
@@ -509,7 +541,42 @@ void DuskAudioProcessor::timerCallback()
 bool DuskAudioProcessor::isMidiLearnTarget(const juce::String& id) const
 {
     return id == waveformLearnId || id == userWaveformLearnId
+        || isSequencerNudge(id)
         || parameters.getParameter(id) != nullptr;
+}
+
+// Called only on the message thread, by either the editor arrows or MIDI.
+void DuskAudioProcessor::nudgeSequencerPattern(bool gates, int displacement)
+{
+    constexpr int count = dusk::sequencer::stepCount;
+    if (displacement % count == 0)
+        return;
+
+    std::array<juce::RangedAudioParameter*, count> cells {};
+    std::array<float, count> values {};
+    for (int step = 0; step < count; ++step)
+    {
+        const auto index = static_cast<std::size_t>(step);
+        cells[index] = parameters.getParameter(
+            gates ? dusk::sequencer::gateStepParameterId(step)
+                  : dusk::sequencer::stepParameterId(step));
+        if (cells[index] == nullptr)
+            return;
+        values[index] = cells[index]->convertFrom0to1(
+            cells[index]->getValue());
+    }
+
+    for (int step = 0; step < count; ++step)
+    {
+        auto* parameter = cells[static_cast<std::size_t>(step)];
+        const auto source = static_cast<std::size_t>(
+            dca::interfaceState::nudgeSourceIndex(
+                step, displacement, count));
+        parameter->beginChangeGesture();
+        parameter->setValueNotifyingHost(
+            parameter->convertTo0to1(values[source]));
+        parameter->endChangeGesture();
+    }
 }
 
 void DuskAudioProcessor::loadDefaultInterfacePreferences()

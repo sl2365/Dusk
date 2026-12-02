@@ -1,6 +1,7 @@
 #pragma once
 
 #include "PluginProcessor.h"
+#include "CompactRadioStyle.h"
 #include <cmath>
 #include <functional>
 
@@ -470,10 +471,14 @@ private:
     SteppedComboBox filter2ModelBox;
     std::array<FilterTypeButton, 9> filter1TypeButtons;
     std::array<FilterTypeButton, 9> filter2TypeButtons;
-    std::array<juce::ToggleButton, 3> filter1CombModeButtons;
-    std::array<juce::ToggleButton, 3> filter2CombModeButtons;
-    std::array<juce::ToggleButton, 3> filter1PlacementButtons;
-    std::array<juce::ToggleButton, 3> filter2PlacementButtons;
+    std::array<dca::compactRadio::LedLabelToggle, 3>
+        filter1CombModeButtons;
+    std::array<dca::compactRadio::LedLabelToggle, 3>
+        filter2CombModeButtons;
+    std::array<dca::compactRadio::LedLabelToggle, 3>
+        filter1PlacementButtons;
+    std::array<dca::compactRadio::LedLabelToggle, 3>
+        filter2PlacementButtons;
     juce::Label routingLabel;
     juce::Label filter1ArchitectureLabel;
     juce::Label filter2ArchitectureLabel;
@@ -530,6 +535,8 @@ private:
     std::unique_ptr<juce::FileChooser> presetFileChooser;
     std::unique_ptr<juce::FileChooser> filterModelFileChooser;
     std::unique_ptr<juce::AlertWindow> presetFolderNameWindow;
+    std::unique_ptr<juce::AlertWindow> presetOverwriteWindow;
+    std::unique_ptr<juce::AlertWindow> presetDeleteWindow;
     juce::Array<juce::File> visiblePresetFiles;
     juce::File selectedPresetFolder;
     juce::File currentPresetFile;
@@ -592,6 +599,7 @@ private:
     void loadPresetFile(const juce::File&);
     void loadPresetAtBrowserCell(int row, int column);
     void showPresetContextMenu(const juce::File&, juce::Point<int>);
+    void confirmDeletePreset(const juce::File&);
     void showPresetFolderContextMenu(const juce::File&, bool,
                                      juce::Point<int>);
     void copyPreset(const juce::File&);
@@ -605,6 +613,9 @@ private:
     void loadFavouritePresets();
     void saveFavouritePresets() const;
     void saveCurrentPreset();
+    void requestPresetSave(const juce::File&, bool saveAs);
+    void writePresetFile(const juce::File&, bool saveAs,
+                         bool overwriteConfirmed);
     void showPresetSaveAs();
     int getNumRows() override;
     void paintListBoxItem(int, juce::Graphics&, int, int, bool) override;
@@ -620,6 +631,7 @@ private:
     int stableSettingsTicks = 0;
     bool settingsDirty = false;
     bool restoringLockedMix = false;
+    bool closingEditor = false;
     double lockedMixValue = 35.0;
     bool presetBrowserOpen = false;
     MainView mainView = MainView::filter;

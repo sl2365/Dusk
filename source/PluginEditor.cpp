@@ -1,5 +1,6 @@
 #include "PluginEditor.h"
 #include "MidiLearnIcon.h"
+#include "CompactRadioStyle.h"
 #include <BinaryData.h>
 #include <algorithm>
 #include <cmath>
@@ -1073,41 +1074,13 @@ public:
 
         void nudge(int direction)
         {
-            std::array<float, dusk::sequencer::stepCount> values {};
-            for (int step = 0; step < dusk::sequencer::stepCount; ++step)
-            {
-                const auto index = static_cast<size_t>(step);
-                values[index] = steps[index]->convertFrom0to1(
-                    steps[index]->getValue());
-            }
-            for (int step = 0; step < dusk::sequencer::stepCount; ++step)
-            {
-                const int source = (step - direction
-                    + dusk::sequencer::stepCount)
-                    % dusk::sequencer::stepCount;
-                setParameterActualValue(steps[static_cast<size_t>(step)],
-                                        values[static_cast<size_t>(source)]);
-            }
+            processor.nudgeSequencerPattern(false, direction);
             repaint();
         }
 
         void nudgeGates(int direction)
         {
-            std::array<float, dusk::sequencer::stepCount> values {};
-            for (int step = 0; step < dusk::sequencer::stepCount; ++step)
-            {
-                const auto index = static_cast<size_t>(step);
-                values[index] = gateSteps[index]->convertFrom0to1(
-                    gateSteps[index]->getValue());
-            }
-            for (int step = 0; step < dusk::sequencer::stepCount; ++step)
-            {
-                const int source = (step - direction
-                    + dusk::sequencer::stepCount)
-                    % dusk::sequencer::stepCount;
-                setParameterActualValue(gateSteps[static_cast<size_t>(step)],
-                                        values[static_cast<size_t>(source)]);
-            }
+            processor.nudgeSequencerPattern(true, direction);
             repaint();
         }
 
@@ -1381,8 +1354,10 @@ public:
     {
     public:
         TargetList(DuskAudioProcessor& audioProcessor,
-                   std::function<void(const juce::String&)> helpCallback)
-            : processor(audioProcessor), showHelp(std::move(helpCallback))
+                   std::function<void(const juce::String&)> helpCallback,
+                   std::function<juce::Colour()> themeAccentProvider)
+            : processor(audioProcessor), showHelp(std::move(helpCallback)),
+              getThemeAccent(std::move(themeAccentProvider))
         {
             for (int slot = 0; slot < dusk::sequencer::targetSlotCount;
                  ++slot)
@@ -1490,7 +1465,7 @@ public:
             graphics.drawText("!!!", randomButtonBounds(),
                               juce::Justification::centred, false);
             const auto slots = assignedSlots();
-            const auto depthColour = filterColourForId(1, 0);
+            const auto depthColour = getThemeAccent();
             const auto currentChoice = [this](const juce::String& id)
             {
                 const auto* value = processor.parameters.getRawParameterValue(id);
@@ -1927,6 +1902,7 @@ public:
 
         DuskAudioProcessor& processor;
         std::function<void(const juce::String&)> showHelp;
+        std::function<juce::Colour()> getThemeAccent;
         std::array<juce::RangedAudioParameter*,
                    dusk::sequencer::targetSlotCount> choices {};
         std::array<juce::RangedAudioParameter*,
@@ -1944,12 +1920,13 @@ public:
     SequencerPanel(DuskAudioProcessor& audioProcessor,
                    LookAndFeel& sharedLookAndFeel,
                    std::function<float()> themeAmountProvider,
-                   std::function<void(const juce::String&)> helpCallback)
+                   std::function<void(const juce::String&)> helpCallback,
+                   std::function<juce::Colour()> themeAccentProvider)
         : processor(audioProcessor),
           themeAmount(std::move(themeAmountProvider)),
           showHelp(std::move(helpCallback)),
           grid(audioProcessor, sharedLookAndFeel, patternMenuLookAndFeel),
-          targets(audioProcessor, showHelp)
+          targets(audioProcessor, showHelp, std::move(themeAccentProvider))
     {
         setLookAndFeel(&sharedLookAndFeel);
         addMouseListener(this, true);
@@ -2040,6 +2017,10 @@ public:
         gateModeButton.setColour(juce::ToggleButton::textColourId,
                                  knobLabelColour);
         gateModeButton.getProperties().set("sequencerLabelStyle", true);
+        nudgeLeft.getProperties().set("midiLearnId", "sequencerStepNudge");
+        nudgeRight.getProperties().set("midiLearnId", "sequencerStepNudge");
+        gateNudgeLeft.getProperties().set("midiLearnId", "sequencerGateNudge");
+        gateNudgeRight.getProperties().set("midiLearnId", "sequencerGateNudge");
         nudgeLeft.setName("Nudge pattern left");
         nudgeRight.setName("Nudge pattern right");
         gateNudgeLeft.setName("Nudge Gates left");
@@ -2990,11 +2971,11 @@ private:
     LookAndFeel patternMenuLookAndFeel { true };
     StepGrid grid;
     TargetList targets;
-    juce::ToggleButton hostSync;
-    juce::ToggleButton enabledButton;
-    juce::ToggleButton bipolarButton;
-    juce::ToggleButton animateButton;
-    juce::ToggleButton gateModeButton;
+    dca::compactRadio::LedLabelToggle hostSync;
+    dca::compactRadio::LedLabelToggle enabledButton;
+    dca::compactRadio::LedLabelToggle bipolarButton;
+    dca::compactRadio::LedLabelToggle animateButton;
+    dca::compactRadio::LedLabelToggle gateModeButton;
     juce::ToggleButton rangeLinkButton;
     juce::ToggleButton colourLockButton;
     SteppedComboBox waveformBox;
@@ -4061,6 +4042,8 @@ void DuskAudioProcessorEditor::LookAndFeel::drawToggleButton(
         button.getProperties().getWithDefault("sequencerLabelStyle", false));
     const bool compactFilterRadio = static_cast<bool>(
         button.getProperties().getWithDefault("compactFilterRadio", false));
+    const bool compactRadioToggle = static_cast<bool>(
+        button.getProperties().getWithDefault("compactRadioToggle", false));
     const bool standardTextButton = static_cast<bool>(
         button.getProperties().getWithDefault("standardTextButton", false));
     const bool viewSwitcherBorder = static_cast<bool>(
@@ -4069,6 +4052,13 @@ void DuskAudioProcessorEditor::LookAndFeel::drawToggleButton(
         button.getProperties().getWithDefault("invisibleButton", false));
     if (invisibleButton)
         return;
+    if (compactRadioToggle)
+    {
+        dca::compactRadio::draw(g, button,
+                                shouldDrawButtonAsHighlighted,
+                                shouldDrawButtonAsDown);
+        return;
+    }
     const bool active = button.getToggleState();
     const bool enabled = button.isEnabled();
     auto activeColour = ledOnly ? juce::Colour(0xffff9363) : controlAccentColour;
@@ -4564,16 +4554,29 @@ public:
         {
             editor.processor.armMidiLearn(id);
             const auto* parameter = editor.processor.parameters.getParameter(id);
-            const auto targetName = parameter != nullptr
-                ? parameter->getName(64)
-                : id == "sequencerWaveformAction"
-                    ? juce::String("WAVEFORM")
-                    : id == "sequencerUserWaveformAction"
-                        ? juce::String("USER") : id;
-            editor.information.setText(
-                "MIDI LEARN | Move a MIDI controller for "
-                    + targetName + ".",
-                juce::dontSendNotification);
+            if (id == "sequencerStepNudge"
+                || id == "sequencerGateNudge")
+            {
+                editor.information.setText(
+                    "MIDI LEARN | Turn an absolute MIDI CC knob for "
+                        + juce::String(id == "sequencerStepNudge"
+                                           ? "STEPS" : "GATE")
+                        + " nudge.",
+                    juce::dontSendNotification);
+            }
+            else
+            {
+                const auto targetName = parameter != nullptr
+                    ? parameter->getName(64)
+                    : id == "sequencerWaveformAction"
+                        ? juce::String("WAVEFORM")
+                        : id == "sequencerUserWaveformAction"
+                            ? juce::String("USER") : id;
+                editor.information.setText(
+                    "MIDI LEARN | Move a MIDI controller for "
+                        + targetName + ".",
+                    juce::dontSendNotification);
+            }
         }
         refresh();
     }
@@ -4676,7 +4679,7 @@ DuskAudioProcessorEditor::DuskAudioProcessorEditor(DuskAudioProcessor& p)
     logoMenuButton.onClick = [this] { showLogoZoomMenu(); };
     content.addAndMakeVisible(logoMenuButton);
 
-    versionLabel.setText("v1.29.1", juce::dontSendNotification);
+    versionLabel.setText("v1.30.0", juce::dontSendNotification);
     versionLabel.setJustificationType(juce::Justification::centred);
     versionLabel.setColour(juce::Label::textColourId, knobIndicatorColour);
     versionLabel.setFont(juce::Font(juce::FontOptions(8.5f,
@@ -5869,13 +5872,7 @@ DuskAudioProcessorEditor::DuskAudioProcessorEditor(DuskAudioProcessor& p)
             button.getProperties().set(
                 contextHelpTitleProperty, "Comb Mode");
             button.getProperties().set("midiLearnId", parameterId);
-            button.getProperties().set("compactFilterRadio", true);
-            button.getProperties().set("fixedLedCentreX", 9.0f);
-            button.getProperties().set("ledDiameter", 10.0f);
-            button.getProperties().set(
-                "activeColour", linkLedColour.toString());
-            button.setColour(
-                juce::ToggleButton::textColourId, knobLabelColour);
+            dca::compactRadio::configure(button);
             button.setTooltip(combModeTooltips[index]);
             button.onClick = [this, bridgePtr = &bridge,
                               index, parameterId]
@@ -5917,13 +5914,7 @@ DuskAudioProcessorEditor::DuskAudioProcessorEditor(DuskAudioProcessor& p)
             button.getProperties().set(
                 contextHelpTitleProperty, "Placement");
             button.getProperties().set("midiLearnId", parameterId);
-            button.getProperties().set("compactFilterRadio", true);
-            button.getProperties().set("fixedLedCentreX", 9.0f);
-            button.getProperties().set("ledDiameter", 10.0f);
-            button.getProperties().set(
-                "activeColour", linkLedColour.toString());
-            button.setColour(
-                juce::ToggleButton::textColourId, knobLabelColour);
+            dca::compactRadio::configure(button);
             button.setTooltip(placementTooltips[index]);
             button.onClick = [this, bridgePtr = &bridge,
                               index, parameterId]
@@ -6319,7 +6310,7 @@ DuskAudioProcessorEditor::DuskAudioProcessorEditor(DuskAudioProcessor& p)
     content.addAndMakeVisible(randomButton);
 
     information.setText(
-        "DUSK 1.29.1 | Transform-style filter radio selectors.",
+        "DUSK 1.30.0 | Template-consistent MIDI nudge and preset safety.",
         juce::dontSendNotification);
     information.setColour(juce::Label::textColourId,
                           juce::Colours::lightgrey);
@@ -6341,7 +6332,8 @@ DuskAudioProcessorEditor::DuskAudioProcessorEditor(DuskAudioProcessor& p)
         [this](const juce::String& helpText)
         {
             information.setText(helpText, juce::dontSendNotification);
-        });
+        },
+        [] { return themeAccentColour; });
     content.addAndMakeVisible(*sequencerPanel);
     sequencerPanel->setAnimate(storedSettings.sequencerAnimate);
     sequencerPanel->onAnimateChanged = [this]
@@ -6390,9 +6382,23 @@ DuskAudioProcessorEditor::DuskAudioProcessorEditor(DuskAudioProcessor& p)
 
 DuskAudioProcessorEditor::~DuskAudioProcessorEditor()
 {
+    closingEditor = true;
     stopTimer();
-    if (zoomMenuOpen)
-        juce::PopupMenu::dismissAllActiveMenus();
+    juce::PopupMenu::dismissAllActiveMenus();
+    presetFileChooser.reset();
+    filterModelFileChooser.reset();
+    if (presetOverwriteWindow != nullptr)
+    {
+        presetOverwriteWindow->exitModalState(0);
+        presetOverwriteWindow->setLookAndFeel(nullptr);
+        presetOverwriteWindow.reset();
+    }
+    if (presetDeleteWindow != nullptr)
+    {
+        presetDeleteWindow->exitModalState(0);
+        presetDeleteWindow->setLookAndFeel(nullptr);
+        presetDeleteWindow.reset();
+    }
     processor.cancelMidiLearn();
     midiLearnOverlay.reset();
     saveInterfaceSettings();
@@ -9093,14 +9099,16 @@ void DuskAudioProcessorEditor::showPresetContextMenu(
     juce::PopupMenu menu;
     menu.setLookAndFeel(&lookAndFeel);
     if (file.existsAsFile())
-    {
-        menu.addItem(1, "Copy preset");
-        menu.addSeparator();
-    }
-    menu.addItem(2, "Paste preset here",
+        menu.addItem(1, "Copy");
+    menu.addItem(2, "Paste",
                  copiedPresetFile.existsAsFile()
                     && ! favouritesViewSelected
                     && selectedPresetFolder.isDirectory());
+    if (file.existsAsFile() && file.hasFileExtension(presetFileExtension))
+    {
+        menu.addSeparator();
+        menu.addItem(3, "Delete");
+    }
     lookAndFeel.setPopupBorderColour(themeAccentColour);
     const auto safeThis = juce::Component::SafePointer<
         DuskAudioProcessorEditor>(this);
@@ -9117,8 +9125,91 @@ void DuskAudioProcessorEditor::showPresetContextMenu(
                     editor->copyPreset(file);
                 else if (result == 2)
                     editor->pastePresetIntoFolder(destinationFolder);
+                else if (result == 3)
+                    editor->confirmDeletePreset(file);
             }
         });
+}
+
+void DuskAudioProcessorEditor::confirmDeletePreset(const juce::File& file)
+{
+    const auto root = DuskAudioProcessor::getPresetsDirectory();
+    if (closingEditor || presetDeleteWindow != nullptr
+        || presetOverwriteWindow != nullptr
+        || ! file.existsAsFile()
+        || ! file.hasFileExtension(presetFileExtension)
+        || ! file.isAChildOf(root))
+        return;
+
+    presetDeleteWindow = std::make_unique<juce::AlertWindow>(
+        "Delete Preset?",
+        "Are you sure you want to delete the preset '"
+            + file.getFileNameWithoutExtension()
+            + "'?\n\nThe preset will be moved to the system Recycle Bin or Trash.",
+        juce::AlertWindow::WarningIcon, this);
+    presetDeleteWindow->setLookAndFeel(&lookAndFeel);
+    presetDeleteWindow->addButton(
+        "Cancel", 0,
+        juce::KeyPress(juce::KeyPress::escapeKey, 0, 0));
+    presetDeleteWindow->addButton("Delete", 1);
+
+    const auto safeThis = juce::Component::SafePointer<
+        DuskAudioProcessorEditor>(this);
+    presetDeleteWindow->enterModalState(
+        true,
+        juce::ModalCallbackFunction::create(
+            [safeThis, file](int result)
+            {
+                auto* editor = safeThis.getComponent();
+                if (editor == nullptr || editor->closingEditor
+                    || editor->presetDeleteWindow == nullptr)
+                    return;
+
+                editor->presetDeleteWindow->setLookAndFeel(nullptr);
+                editor->presetDeleteWindow.reset();
+                if (result != 1)
+                    return;
+
+                const auto rootDirectory =
+                    DuskAudioProcessor::getPresetsDirectory();
+                if (! file.existsAsFile()
+                    || ! file.hasFileExtension(presetFileExtension)
+                    || ! file.isAChildOf(rootDirectory)
+                    || ! file.moveToTrash())
+                {
+                    juce::AlertWindow::showMessageBoxAsync(
+                        juce::AlertWindow::WarningIcon,
+                        "Preset Deletion Failed",
+                        "The preset could not be moved to the system Recycle Bin or Trash.",
+                        "OK", editor);
+                    return;
+                }
+
+                const auto relativePath = file.getRelativePathFrom(
+                    rootDirectory).replaceCharacter('\\', '/');
+                const int favouriteIndex =
+                    editor->favouritePresetPaths.indexOf(relativePath, true);
+                if (favouriteIndex >= 0)
+                {
+                    editor->favouritePresetPaths.remove(favouriteIndex);
+                    editor->saveFavouritePresets();
+                }
+                if (editor->copiedPresetFile == file)
+                    editor->copiedPresetFile = juce::File();
+                if (editor->processor.getCurrentPresetFile() == file)
+                    editor->processor.parameters.state.removeProperty(
+                        "currentPresetPath", nullptr);
+                if (editor->currentPresetFile == file)
+                    editor->currentPresetFile = juce::File();
+
+                editor->refreshPresetList();
+                editor->information.setText(
+                    "PRESET DELETED: "
+                        + file.getFileNameWithoutExtension()
+                        + "\nThe preset has been moved to the system Recycle Bin or Trash.",
+                    juce::dontSendNotification);
+            }),
+        false);
 }
 
 void DuskAudioProcessorEditor::showCreatePresetFolderDialog(
@@ -9649,19 +9740,90 @@ void DuskAudioProcessorEditor::saveCurrentPreset()
         return;
     }
 
-    const auto result = processor.savePresetToFile(currentPresetFile);
+    requestPresetSave(currentPresetFile, false);
+}
+
+void DuskAudioProcessorEditor::requestPresetSave(
+    const juce::File& file, bool saveAs)
+{
+    if (closingEditor || presetOverwriteWindow != nullptr
+        || presetDeleteWindow != nullptr)
+        return;
+
+    if (! file.existsAsFile())
+    {
+        writePresetFile(file, saveAs, false);
+        return;
+    }
+
+    presetOverwriteWindow = std::make_unique<juce::AlertWindow>(
+        "Overwrite Preset?",
+        "Are you sure you want to overwrite the preset '"
+            + file.getFileNameWithoutExtension()
+            + "'?\n\nThe existing preset will be replaced with the current settings.",
+        juce::AlertWindow::WarningIcon, this);
+    presetOverwriteWindow->setLookAndFeel(&lookAndFeel);
+    presetOverwriteWindow->addButton(
+        "Cancel", 0,
+        juce::KeyPress(juce::KeyPress::escapeKey, 0, 0));
+    presetOverwriteWindow->addButton("Overwrite", 1);
+
+    const auto safeThis = juce::Component::SafePointer<
+        DuskAudioProcessorEditor>(this);
+    presetOverwriteWindow->enterModalState(
+        true,
+        juce::ModalCallbackFunction::create(
+            [safeThis, file, saveAs](int result)
+            {
+                auto* editor = safeThis.getComponent();
+                if (editor == nullptr || editor->closingEditor
+                    || editor->presetOverwriteWindow == nullptr)
+                    return;
+
+                editor->presetOverwriteWindow->setLookAndFeel(nullptr);
+                editor->presetOverwriteWindow.reset();
+                if (result == 1)
+                    editor->writePresetFile(file, saveAs, true);
+            }),
+        false);
+}
+
+void DuskAudioProcessorEditor::writePresetFile(
+    const juce::File& file, bool saveAs, bool overwriteConfirmed)
+{
+    // Recheck the destination before writing, in case a new file appeared.
+    if (! overwriteConfirmed && file.existsAsFile())
+    {
+        requestPresetSave(file, saveAs);
+        return;
+    }
+
+    const auto result = processor.savePresetToFile(file);
     if (result.failed())
     {
-        information.setText("PRESET SAVE FAILED | " + result.getErrorMessage(),
+        information.setText("PRESET SAVE FAILED | "
+                                + result.getErrorMessage(),
                             juce::dontSendNotification);
         return;
     }
 
-    refreshPresetList();
+    if (saveAs)
+    {
+        currentPresetFile = file;
+        selectedPresetFolder = file.getParentDirectory();
+        rebuildPresetFolderTree();
+    }
+    else
+    {
+        refreshPresetList();
+    }
     updatePresetNavigationDisplay();
     information.setText(
-        "PRESET SAVED: " + currentPresetFile.getFileNameWithoutExtension()
-            + "\nThe current preset file has been overwritten with the latest settings.",
+        juce::String(saveAs ? "PRESET SAVED AS: " : "PRESET SAVED: ")
+            + file.getFileNameWithoutExtension()
+            + (overwriteConfirmed
+                ? "\nThe preset file has been overwritten with the latest settings."
+                : "\nThe preset has been saved."),
         juce::dontSendNotification);
 }
 
@@ -9687,8 +9849,7 @@ void DuskAudioProcessorEditor::showPresetSaveAs()
         DuskAudioProcessorEditor>(this);
     presetFileChooser->launchAsync(
         juce::FileBrowserComponent::saveMode
-            | juce::FileBrowserComponent::canSelectFiles
-            | juce::FileBrowserComponent::warnAboutOverwriting,
+            | juce::FileBrowserComponent::canSelectFiles,
         [safeThis](const juce::FileChooser& chooser)
         {
             auto* editor = safeThis.getComponent();
@@ -9713,23 +9874,7 @@ void DuskAudioProcessorEditor::showPresetSaveAs()
                 return;
             }
 
-            const auto result = editor->processor.savePresetToFile(file);
-            if (result.failed())
-            {
-                editor->information.setText(
-                    "PRESET SAVE FAILED | " + result.getErrorMessage(),
-                    juce::dontSendNotification);
-                return;
-            }
-
-            editor->currentPresetFile = file;
-            editor->selectedPresetFolder = parentDirectory;
-            editor->rebuildPresetFolderTree();
-            editor->updatePresetNavigationDisplay();
-            editor->information.setText(
-                "PRESET SAVED AS: " + file.getFileNameWithoutExtension()
-                    + "\nThe Save button now overwrites this file; use Save As... to save another copy.",
-                juce::dontSendNotification);
+            editor->requestPresetSave(file, true);
         });
 }
 
@@ -10088,10 +10233,10 @@ void DuskAudioProcessorEditor::resized()
         juce::Label& typeLabel, SteppedComboBox& typeBox,
         std::array<FilterTypeButton, 9>& typeButtons,
         juce::Label& combLabel, SteppedComboBox& combBox,
-        std::array<juce::ToggleButton, 3>& combButtons,
+        std::array<dca::compactRadio::LedLabelToggle, 3>& combButtons,
         juce::Label& distortionLabel, SteppedComboBox& distortionBox,
         juce::Label& placementLabel, SteppedComboBox& placementBox,
-        std::array<juce::ToggleButton, 3>& placementButtons)
+        std::array<dca::compactRadio::LedLabelToggle, 3>& placementButtons)
     {
         const bool usesComb = architecture == static_cast<int>(
             dusk::architecture::Id::comb);

@@ -376,7 +376,7 @@ Press `SEQ` to show or hide the 32-step parameter sequencer.
 
 ### Assigning targets
 
-Drag a parameter label marked `::` onto one of the 16 target slots. The target's small knob sets its individual modulation Depth, and its LED enables or disables that assignment. `ANIMATE` displays the resulting control movement without replacing stored parameter values.
+Drag a parameter label marked `::` onto one of the 16 target slots. The target's small knob sets its individual modulation Depth, using the same indigo accent as the Theme colour bar, and its LED enables or disables that assignment. `ANIMATE` displays the resulting control movement without replacing stored parameter values.
 
 ### Gate steps
 
@@ -387,13 +387,13 @@ User sequences are stored as `.duskseq` files in the portable Sequences folder.
 ## Presets and global controls
 
 - Open the preset browser with the list button.
-- Use Save to overwrite the current preset or Save As to create a new `.duskpreset`.
+- Use Save to update the current preset or Save As to create a new `.duskpreset`. Dusk asks for explicit confirmation before either action overwrites an existing file.
 - Use the arrow buttons, keyboard Left/Right keys or mouse wheel over the preset name to step through presets.
-- Right-click the current preset name for the quick menu.
+- Right-click a preset in the browser list for Copy, Paste and Delete. Delete asks for confirmation and moves the preset to the Windows Recycle Bin rather than permanently removing it.
 - MIX LOCK keeps the current MIX value when another preset is loaded.
 - The global Power LED bypasses or enables Dusk processing.
 - Middle-click a knob to restore its factory Init value. Left-button double-click restores the value saved in the current preset; double-clicks with other mouse buttons are ignored.
-- Press the MIDI socket button to enter MIDI Learn. Click an outlined control, WAVEFORM or USER, then move a MIDI CC controller to assign it. Assigned CC numbers appear at the bottom-centre of their controls; right-click an outlined control to clear its assignment. WAVEFORM spans all generated shapes and USER spans the currently available saved sequences. MIDI mappings are global rather than preset-specific and continue working while the editor is closed.
+- Press the MIDI socket button to enter MIDI Learn. Click an outlined control, WAVEFORM, USER, or either STEPS/GATE nudge arrow pair, then move a MIDI CC controller to assign it. Assigned CC numbers appear at the bottom-centre of their controls; right-click an outlined control to clear its assignment. WAVEFORM spans all generated shapes and USER spans the currently available saved sequences. The nudge actions use absolute 0–127 MIDI: every signed controller-position change rotates the corresponding 32-cell pattern by the same number of cells. MIDI mappings are global rather than preset-specific and continue working while the editor is closed.
 - THEME fades the continuous indigo, violet, pink and orange sunset surround toward neutral charcoal. The Filter and Sequencer remain separate panels while sharing one unbroken vertical colour progression. Dusk does not use background artwork, so the upper indigo strip remains fully opaque throughout the Theme range while the panel colouring continues to follow THEME.
 - Drag the resize handle to scale this plugin instance from 75% to 300%, or click the Dusk logo and choose a fixed 25% step in the GUI Zoom menu. Use `Set as Default` when the current size should become the starting zoom for new instances; ordinary resizing does not change that global default.
 - The randomise button changes supported filter and Designer controls within bounded ranges while leaving Architecture, routing, filter power, Placement, MIX, global Power and sequencer state unchanged.
