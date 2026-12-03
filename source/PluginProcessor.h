@@ -3,6 +3,7 @@
 #include <JuceHeader.h>
 #include "DuskArchitectures.h"
 #include "DuskSequencer.h"
+#include "ThemePalette.h"
 #include <array>
 #include <complex>
 #include <cstdint>
@@ -54,6 +55,20 @@ public:
     {
         editorZoomPercent.store(juce::jlimit(75, 300, percent),
                                 std::memory_order_relaxed);
+    }
+    // Message-thread-only component palette, never serialized with host or
+    // effect-preset state.
+    duskTheme::Palette& componentPalette() noexcept
+    {
+        return componentColours;
+    }
+    juce::File& componentThemeFile() noexcept
+    {
+        return associatedThemeFile;
+    }
+    const juce::File& componentThemeSettings() const noexcept
+    {
+        return themeSettings;
     }
     bool isSequencerColourLocked() const;
     bool toggleSequencerColourLock();
@@ -226,6 +241,8 @@ public:
         int filterTypeChoice) noexcept;
 
 private:
+    duskTheme::Palette componentColours = duskTheme::factoryPalette();
+    juce::File associatedThemeFile, themeSettings;
     static constexpr int midiCCCount = 120;
     std::array<std::atomic<std::uint64_t>, midiCCCount> midiIncoming {};
     // First captured position for a restored mapping, even if several CCs

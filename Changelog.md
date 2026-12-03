@@ -1,5 +1,20 @@
 # Dusk Changelog
 
+## 1.31.1 — Theme Editor Readability — 3 December 2026
+
+- Matched Template v0.1.34's larger, bold component names, taller list rows, and centrally aligned swatches.
+- Enlarged the colour selector's painted captions while retaining its native colour controls and editing behaviour.
+- Updated the Theme window's popup font to the Template default and advanced the plugin version to 1.31.1.
+
+## 1.31.0 — Component Theme Editor — 3 December 2026
+
+- Added Template v0.1.32's exact 26-pixel vector Theme gear button and 590 x 420 floating component-colour editor, adapted to Dusk's header and component set.
+- Added live editable roles for Dusk's window, panels, menus, controls, sequencer, MIDI Learn display and all six sunset-gradient colours. The upper colour bar and Sequencer Target Depth controls use the same editable sunset-top colour.
+- Added per-colour reset, Reset All, colour Copy/Paste, Load, Save, Save As, overwrite confirmation and Set as Default. Defaults use `Dusk_Data/Settings/Theme.xml`; shareable `.theme` files use `Dusk_Data/Themes`.
+- Kept component themes independent from effect presets and DAW instance state, and retained Dusk's existing THEME knob, fully opaque colour bar, sequencer HSL colour and Colour Lock behaviour.
+- Removed HUE, SAT and LUM from MIDI Learn registration, overlays and restored CC assignments while preserving their automation, reset gestures and Colour Lock functions.
+- Updated all version metadata to 1.31.0. Filter DSP, parameters, Models, preset schema, sequencer audio and Resources remain unchanged.
+
 ## 1.30.0 — Template Consistency and Preset Safety — 2 December 2026
 
 - Matched Template v0.1.28's absolute MIDI Learn actions for the shared STEPS and GATE nudge arrow pairs. One signed CC position change now equals one circular sequencer-cell move, including exact larger changes, persistence and editor-closed operation; learning establishes the baseline without rotating the pattern.

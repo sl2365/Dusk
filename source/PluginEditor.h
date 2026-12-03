@@ -2,6 +2,7 @@
 
 #include "PluginProcessor.h"
 #include "CompactRadioStyle.h"
+#include "ComponentThemeEditor.h"
 #include <cmath>
 #include <functional>
 
@@ -168,6 +169,7 @@ private:
         bool dragHandleOnly = false;
         bool dragHandleRight = false;
         void setTargetAppearance(bool assigned, juce::Colour accent);
+        void refreshThemeColour();
         void paint(juce::Graphics&) override;
         void mouseDrag(const juce::MouseEvent&) override;
     private:
@@ -213,10 +215,16 @@ private:
     class MidiLearnOverlay;
     class SequencerPanel;
     class FolderTreeItem;
-    class LookAndFeel final : public juce::LookAndFeel_V4
+    class LookAndFeel final : public juce::LookAndFeel_V4,
+                              public duskTheme::PaletteProvider
     {
     public:
         explicit LookAndFeel(bool compactPopupFont = false);
+        void setThemePalette(const duskTheme::Palette& palette);
+        const duskTheme::Palette& getThemePalette() const noexcept override
+        {
+            return *componentPalette;
+        }
         juce::Label* createSliderTextBox(juce::Slider&) override;
         juce::Font getPopupMenuFont() override;
         juce::Font getComboBoxFont(juce::ComboBox&) override;
@@ -252,6 +260,8 @@ private:
             return popupBorderColour;
         }
     private:
+        duskTheme::Palette initialPalette = duskTheme::factoryPalette();
+        const duskTheme::Palette* componentPalette = &initialPalette;
         juce::Colour popupBorderColour { 0xff424c87 };
         bool useCompactPopupFont = false;
     };
@@ -259,6 +269,8 @@ private:
     DuskAudioProcessor& processor;
     LookAndFeel lookAndFeel;
     juce::Component content;
+    juce::ToggleButton componentThemeButton;
+    std::unique_ptr<duskTheme::ComponentThemeEditor> componentThemeEditor;
     std::vector<std::unique_ptr<Dial>> dials;
     Dial* filter1DriveDial = nullptr;
     Dial* filter2DriveDial = nullptr;
@@ -556,6 +568,8 @@ private:
                   bool attachToParameter = true);
     bool restoreDialFromSavedState(Dial&);
     void updateContextSensitiveHelp();
+    juce::Colour colourBarColour() const;
+    void refreshComponentTheme();
     void setMainView(MainView);
     juce::Rectangle<float> renderedLogoBounds() const;
     void showLogoZoomMenu();
@@ -632,6 +646,8 @@ private:
     bool settingsDirty = false;
     bool restoringLockedMix = false;
     bool closingEditor = false;
+    bool presetChooserActive = false;
+    bool modelChooserActive = false;
     double lockedMixValue = 35.0;
     bool presetBrowserOpen = false;
     MainView mainView = MainView::filter;
