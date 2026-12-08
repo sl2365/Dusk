@@ -1967,9 +1967,10 @@ public:
         addMouseListener(this, true);
         addAndMakeVisible(grid);
         addAndMakeVisible(targets);
-        const std::array<juce::Component*, 33> components
+        const std::array<juce::Component*, 36> components
         {{ &hostSync, &enabledButton, &bipolarButton,
-           &animateButton, &gateModeButton,
+           &animateButton, &gateModeButtons[0], &gateModeButtons[1],
+           &gateModeButtons[2], &gateModeButtons[3],
            &waveformBox, &userSequenceBox, &directionBox,
            &rateSlider, &startSlider, &endSlider, &attackSlider,
            &releaseSlider, &peakSlider, &moveSlider, &colourSlider,
@@ -2009,7 +2010,6 @@ public:
         enabledButton.setName("Sequencer On");
         bipolarButton.setName("Sequencer Polarity");
         animateButton.setName("Animate");
-        gateModeButton.setName("Gate Mode");
         waveformBox.setName("Waveform");
         userSequenceBox.setName("User Sequence");
         directionBox.setName("Direction");
@@ -2046,12 +2046,19 @@ public:
         bipolarButton.setClickingTogglesState(false);
         bipolarButton.setToggleState(true, juce::dontSendNotification);
         bipolarButton.getProperties().set("fixedLedCentreX", 9.0f);
-        gateModeButton.setClickingTogglesState(false);
-        gateModeButton.setToggleState(true, juce::dontSendNotification);
-        gateModeButton.getProperties().set("fixedLedCentreX", 9.0f);
-        gateModeButton.setColour(juce::ToggleButton::textColourId,
-                                 knobLabelColour);
-        gateModeButton.getProperties().set("sequencerLabelStyle", true);
+        for (auto* button : { &hostSync, &animateButton, &bipolarButton })
+            button->getProperties().set("smallSequencerLed", true);
+        const std::array<juce::String, 4> gateModeNames
+            { "INPUT", "EFFECT", "OUTPUT", "OFF" };
+        for (std::size_t i = 0; i < gateModeButtons.size(); ++i)
+        {
+            auto& button = gateModeButtons[i];
+            button.setButtonText(gateModeNames[i]);
+            button.setName("Gate Mode: " + gateModeNames[i]);
+            dca::compactRadio::configure(button);
+            button.setClickingTogglesState(false);
+            button.getProperties().set("midiLearnId", "sequencerGateMode");
+        }
         nudgeLeft.getProperties().set("midiLearnId", "sequencerStepNudge");
         nudgeRight.getProperties().set("midiLearnId", "sequencerStepNudge");
         gateNudgeLeft.getProperties().set("midiLearnId", "sequencerGateNudge");
@@ -2116,8 +2123,10 @@ public:
             "Set how much of a step remains open in Short Gate mode");
         longGateSlider.setTooltip(
             "Set how much of a step remains open in Long Gate mode");
-        gateModeButton.setTooltip(
-            "Choose whether Gate acts before the effect, on the effect signal, on the complete output, or is bypassed");
+        gateModeButtons[0].setTooltip("Gate only the dry input signal while the processed filter signal remains audible.");
+        gateModeButtons[1].setTooltip("Gate only the processed filter signal while the dry signal remains audible.");
+        gateModeButtons[2].setTooltip("Gate the complete dry/wet output for rhythmic chopping.");
+        gateModeButtons[3].setTooltip("Disable gating while sequencer parameter modulation continues.");
 
         const auto configureTargetLabel = [](ParameterDragLabel& label,
                                              const juce::String& text,
@@ -2202,8 +2211,6 @@ public:
             "midiLearnId", "sequencerEnabled");
         rangeLinkButton.getProperties().set(
             "midiLearnId", "sequencerRangeLink");
-        gateModeButton.getProperties().set(
-            "midiLearnId", "sequencerGateMode");
         directionAttachment = std::make_unique<
             juce::AudioProcessorValueTreeState::ComboBoxAttachment>(
                 processor.parameters, "sequencerDirection", directionBox);
@@ -2257,7 +2264,8 @@ public:
                     if (! updatingGateModeParameter)
                         syncGateModeFromParameter();
                 }, nullptr);
-            gateModeButton.onClick = [this] { cycleGateMode(); };
+            for (std::size_t i = 0; i < gateModeButtons.size(); ++i)
+                gateModeButtons[i].onClick = [this, i] { selectGateMode(static_cast<int>(i)); };
             gateModeAttachment->sendInitialUpdate();
             syncGateModeFromParameter();
         }
@@ -2579,7 +2587,8 @@ public:
         shortGateSlider.setBounds(561, 26, 44, 48);
         longGateLabel.setBounds(611, 11, 60, 13);
         longGateSlider.setBounds(619, 26, 44, 48);
-        gateModeButton.setBounds(676, 31, 96, 24);
+        for (std::size_t i = 0; i < gateModeButtons.size(); ++i)
+            gateModeButtons[i].setBounds(679, 12 + static_cast<int>(i) * 16, 86, 16);
         colourSlider.setBounds(781, 29, 30, 30);
         saturationSlider.setBounds(819, 29, 30, 30);
         luminanceSlider.setBounds(857, 29, 30, 30);
@@ -2670,34 +2679,9 @@ private:
     {
         gateMode = juce::jlimit(0, 3, gateMode);
         displayedGateMode = gateMode;
-        const auto text = gateMode == 0 ? "INPUT"
-                        : gateMode == 1 ? "EFFECT"
-                        : gateMode == 2 ? "OUTPUT"
-                                        : "OFF";
-        const auto colour = gateMode == 0 ? linkLedColour
-                          : gateMode == 1 ? controlAccentColour
-                          : gateMode == 2 ? bipolarLedColour
-                                          : juce::Colour(0xff596069);
-        const auto tooltip = gateMode == 0
-            ? juce::String(
-                "Gate only the dry input signal while the processed filter signal remains audible.")
-            : gateMode == 1
-                ? juce::String(
-                    "Gate only the processed filter signal while the dry signal remains audible.")
-            : gateMode == 2
-                ? juce::String(
-                    "Gate the complete dry/wet output for the most obvious rhythmic chopping.")
-                : juce::String(
-                    "Disable gating while normal sequencer parameter modulation continues.");
-        gateModeButton.setButtonText(text);
-        gateModeButton.setTooltip(tooltip);
-        gateModeButton.getProperties().set(
-            "activeColour", colour.toString());
-        gateModeButton.setToggleState(
-            gateMode != 3, juce::dontSendNotification);
-        gateModeButton.repaint();
-        if (showHelp != nullptr && gateModeButton.isMouseOverOrDragging())
-            showHelp(contextHelpText("Gate Mode", tooltip));
+        for (std::size_t i = 0; i < gateModeButtons.size(); ++i)
+            gateModeButtons[i].setToggleState(static_cast<int>(i) == gateMode,
+                                              juce::dontSendNotification);
     }
 
     void syncGateModeFromParameter()
@@ -2710,12 +2694,10 @@ private:
             setGateMode(mode);
     }
 
-    void cycleGateMode()
+    void selectGateMode(int nextMode)
     {
-        if (gateModeAttachment == nullptr)
+        if (gateModeAttachment == nullptr || nextMode == displayedGateMode)
             return;
-
-        const int nextMode = (juce::jlimit(0, 3, displayedGateMode) + 1) % 4;
         setGateMode(nextMode);
         const juce::ScopedValueSetter<bool> guard(
             updatingGateModeParameter, true);
@@ -2799,8 +2781,9 @@ private:
             return;
 
         sequencerControlsEnabled = shouldEnable;
-        const std::array<juce::Component*, 34> controls
-        {{ &hostSync, &bipolarButton, &animateButton, &gateModeButton,
+        const std::array<juce::Component*, 37> controls
+        {{ &hostSync, &bipolarButton, &animateButton,
+           &gateModeButtons[0], &gateModeButtons[1], &gateModeButtons[2], &gateModeButtons[3],
            &waveformBox, &userSequenceBox, &directionBox,
            &rateSlider, &startSlider, &endSlider, &attackSlider,
            &releaseSlider, &peakSlider, &moveSlider, &colourSlider,
@@ -3032,7 +3015,7 @@ private:
     dca::compactRadio::LedLabelToggle enabledButton;
     dca::compactRadio::LedLabelToggle bipolarButton;
     dca::compactRadio::LedLabelToggle animateButton;
-    dca::compactRadio::LedLabelToggle gateModeButton;
+    std::array<dca::compactRadio::LedLabelToggle, 4> gateModeButtons;
     juce::ToggleButton rangeLinkButton;
     juce::ToggleButton colourLockButton;
     SteppedComboBox waveformBox;
@@ -4241,8 +4224,7 @@ void DuskAudioProcessorEditor::LookAndFeel::drawToggleButton(
         }
         else if (midiIcon)
         {
-            dusk::artwork::drawMidiLearnIcon(
-                g, bounds, duskTheme::ink(*this, knobLabelColour));
+            dusk::artwork::drawMidiLearnIcon(g, bounds, iconColour);
         }
         else if (randomIcon)
         {
@@ -4392,7 +4374,8 @@ void DuskAudioProcessorEditor::LookAndFeel::drawToggleButton(
                          : centredLed
                              ? juce::jmin(bounds.getWidth(),
                                           bounds.getHeight()) - 6.0f
-                             : 10.0f;
+                             : static_cast<bool>(button.getProperties().getWithDefault("smallSequencerLed", false))
+                                 ? dca::compactRadio::smallSequencerDiameter : 10.0f;
     const juce::Font toggleFont(compactFilterRadio
         ? juce::FontOptions(9.0f, juce::Font::bold)
         : sequencerLabelStyle
@@ -4797,7 +4780,7 @@ DuskAudioProcessorEditor::DuskAudioProcessorEditor(DuskAudioProcessor& p)
     logoMenuButton.onClick = [this] { showLogoZoomMenu(); };
     content.addAndMakeVisible(logoMenuButton);
 
-    versionLabel.setText("v1.31.1", juce::dontSendNotification);
+    versionLabel.setText("v1.32.2", juce::dontSendNotification);
     versionLabel.setJustificationType(juce::Justification::centred);
     versionLabel.setColour(juce::Label::textColourId, knobIndicatorColour);
     versionLabel.setFont(juce::Font(juce::FontOptions(8.5f,
@@ -5793,6 +5776,9 @@ DuskAudioProcessorEditor::DuskAudioProcessorEditor(DuskAudioProcessor& p)
     componentThemeButton.setClickingTogglesState(false);
     componentThemeButton.onClick = [this]
     {
+        componentThemeEditor->setZoomScale(juce::jmin(
+            static_cast<float>(getWidth()) / static_cast<float>(designWidth),
+            static_cast<float>(getHeight()) / static_cast<float>(activeDesignHeight())));
         componentThemeEditor->show(! componentThemeEditor->isVisible());
     };
     content.addAndMakeVisible(componentThemeButton);
@@ -6442,6 +6428,8 @@ DuskAudioProcessorEditor::DuskAudioProcessorEditor(DuskAudioProcessor& p)
     midiLearnButton.setClickingTogglesState(true);
     midiLearnButton.getProperties().set("midiLearnIcon", true);
     midiLearnButton.getProperties().set("yellowActive", true);
+    midiLearnButton.getProperties().set(
+        "activeColour", knobIndicatorColour.toString());
     midiLearnButton.onClick = [this]
     {
         setMidiLearnOpen(midiLearnButton.getToggleState());
@@ -6459,7 +6447,7 @@ DuskAudioProcessorEditor::DuskAudioProcessorEditor(DuskAudioProcessor& p)
     content.addAndMakeVisible(randomButton);
 
     information.setText(
-        "DUSK 1.31.1 | Improved Theme Editor readability.",
+        "DUSK 1.32.2 | Gate Mode radio alignment.",
         juce::dontSendNotification);
     information.setColour(juce::Label::textColourId,
                           juce::Colours::lightgrey);
@@ -7874,7 +7862,7 @@ void DuskAudioProcessorEditor::showLogoZoomMenu()
         { 75, 100, 125, 150, 175, 200, 225, 250, 275, 300 };
     juce::PopupMenu menu;
     menu.setLookAndFeel(&lookAndFeel);
-    menu.addSectionHeader("GUI Zoom");
+    menu.addSectionHeader("GUI Zoom: " + juce::String(currentPercent) + "%");
     for (const int percent : zoomChoices)
     {
         menu.addItem(percent, juce::String(percent) + "%", true,
@@ -7909,6 +7897,8 @@ void DuskAudioProcessorEditor::setZoomPercent(int requestedPercent)
     processor.setEditorZoomPercent(requestedPercent);
     const int percent = processor.getEditorZoomPercent();
     const float scale = static_cast<float>(percent) * 0.01f;
+    if (componentThemeEditor != nullptr)
+        componentThemeEditor->setZoomScale(scale);
     setSize(juce::roundToInt(static_cast<float>(designWidth) * scale),
             juce::roundToInt(static_cast<float>(activeDesignHeight()) * scale));
     observedEditorWidth = getWidth();
@@ -10133,6 +10123,8 @@ void DuskAudioProcessorEditor::paint(juce::Graphics& g)
     const float scale = juce::jmin(
         static_cast<float>(getWidth()) / static_cast<float>(designWidth),
         static_cast<float>(getHeight()) / static_cast<float>(designHeight));
+    if (componentThemeEditor != nullptr)
+        componentThemeEditor->setZoomScale(scale);
     const float offsetX = 0.5f * (static_cast<float>(getWidth())
         - static_cast<float>(designWidth) * scale);
     const float offsetY = 0.5f * (static_cast<float>(getHeight())

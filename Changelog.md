@@ -1,5 +1,21 @@
 # Dusk Changelog
 
+## 1.32.2 — Gate Mode Alignment — 8 December 2026
+
+- Moved the four Gate Mode radio rows down by four pixels to match Template's 12-pixel first-row position while retaining Dusk's horizontal placement.
+
+## 1.32.1 — MIDI Learn Icon Colour — 8 December 2026
+
+- Passed the shared theme-aware active icon colour into the MIDI glyph renderer, matching Template's selected icon styling. The inactive glyph and button behaviour are unchanged.
+
+## 1.32.0 — Theme and Sequencer UI Consistency — 8 December 2026
+
+- Matched Template v0.1.41's XML theme files, recursive Load menu, Save confirmation, zoom-scaled Theme Editor, and editable RGB hex preview with paste support.
+- Matched the Template zoom menu sizing and showed the actual zoom percentage in its heading, including sizes set using the resize handle.
+- Matched the selected MIDI Learn icon to the other theme-coloured header buttons.
+- Reduced HOST SYNC, ANIMATE and polarity LED diameters and their clickable areas to the Template's smaller sequencer LED size; kept ON larger.
+- Replaced the cycling Gate Mode control with four directly selectable amber radio LEDs for INPUT, EFFECT, OUTPUT and OFF, retaining parameter automation and MIDI Learn.
+
 ## 1.31.1 — Theme Editor Readability — 3 December 2026
 
 - Matched Template v0.1.34's larger, bold component names, taller list rows, and centrally aligned swatches.

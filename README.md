@@ -395,7 +395,7 @@ User sequences are stored as `.duskseq` files in the portable Sequences folder.
 - Middle-click a knob to restore its factory Init value. Left-button double-click restores the value saved in the current preset; double-clicks with other mouse buttons are ignored.
 - Press the MIDI socket button to enter MIDI Learn. Click an outlined control, WAVEFORM, USER, or either STEPS/GATE nudge arrow pair, then move a MIDI CC controller to assign it. Assigned CC numbers appear at the bottom-centre of their controls; right-click an outlined control to clear its assignment. WAVEFORM spans all generated shapes and USER spans the currently available saved sequences. HUE, SAT and LUM remain automation controls but are intentionally excluded from MIDI Learn. The nudge actions use absolute 0–127 MIDI: every signed controller-position change rotates the corresponding 32-cell pattern by the same number of cells. MIDI mappings are global rather than preset-specific and continue working while the editor is closed.
 - THEME fades the continuous indigo, violet, pink and orange sunset surround toward neutral charcoal. The Filter and Sequencer remain separate panels while sharing one unbroken vertical colour progression. Dusk does not use background artwork, so the upper indigo strip remains fully opaque throughout the Theme range while the panel colouring continues to follow THEME.
-- Click the gear beside THEME to open the floating Theme Editor. It changes Dusk's component, panel, menu, sequencer and sunset colours live. Use Set as Default for new instances, or Load/Save/Save As to exchange `.theme` files. Component themes are separate from effect presets and DAW instance state.
+- Click the gear beside THEME to open the floating Theme Editor. It scales with GUI Zoom and changes Dusk's component, panel, menu, sequencer and sunset colours live. Click the colour preview to type or paste an RGB hex code. Load lists `.xml` themes in `Themes`, including folders as submenus. Save confirms writing the loaded theme; Save As creates a new file. Set as Default saves colours for new instances. Component themes are separate from effect presets and DAW instance state.
 - Drag the resize handle to scale this plugin instance from 75% to 300%, or click the Dusk logo and choose a fixed 25% step in the GUI Zoom menu. Use `Set as Default` when the current size should become the starting zoom for new instances; ordinary resizing does not change that global default.
 - The randomise button changes supported filter and Designer controls within bounded ranges while leaving Architecture, routing, filter power, Placement, MIX, global Power and sequencer state unchanged.
 
@@ -411,7 +411,7 @@ Dusk_Data/
 │   ├── SequencerColour.xml
 │   └── Theme.xml
 ├── Themes/
-│   └── *.theme
+│   └── *.xml (including subfolders)
 ├── Presets/
 │   └── *.duskpreset
 ├── Sequences/
