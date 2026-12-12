@@ -376,7 +376,6 @@ DuskAudioProcessor::DuskAudioProcessor()
         event.store(0, std::memory_order_relaxed);
     for (auto& first : midiFirstValue)
         first.store(0, std::memory_order_relaxed);
-    loadMidiMappings();
     updateMidiCapture();
 }
 
@@ -386,69 +385,86 @@ DuskAudioProcessor::~DuskAudioProcessor()
     stopTimer();
 }
 
-void DuskAudioProcessor::loadMidiMappings()
+void DuskAudioProcessor::writeMidiMappingsToState(juce::ValueTree& state) const
 {
-    const auto file = getSettingsDirectory().getChildFile("MidiLearn.ini");
-    juce::StringArray lines;
-    lines.addLines(file.loadFileAsString());
-    for (const auto& line : lines)
+    const juce::ScopedLock lock(midiStateLock);
+    // Only the DAW state copy receives this child; it never enters APVTS.
+    juce::ValueTree mappings { "MidiLearnMappings" };
+    for (int cc = 0; cc < midiCCCount; ++cc)
     {
-        const auto id = line.upToFirstOccurrenceOf("=", false, false).trim();
-        const auto ccText = line.fromFirstOccurrenceOf("=", false, false).trim();
-        if (id.isEmpty() || ccText.isEmpty()
-            || ! ccText.containsOnly("0123456789")
-            || ! isMidiLearnTarget(id))
-            continue;
-        const int cc = ccText.getIntValue();
-        if (cc < 0 || cc >= midiCCCount)
-            continue;
-        for (auto& mapped : midiMapping)
-            if (mapped == id)
-                mapped.clear();
-        midiMapping[static_cast<std::size_t>(cc)] = id;
+        const auto& id = midiMapping[static_cast<std::size_t>(cc)];
+        if (id.isEmpty()) continue;
+        juce::ValueTree entry { "Mapping" };
+        entry.setProperty("cc", cc, nullptr);
+        entry.setProperty("target", id, nullptr);
+        mappings.appendChild(entry, nullptr);
     }
+    state.appendChild(mappings, nullptr);
 }
 
-void DuskAudioProcessor::saveMidiMappings() const
+void DuskAudioProcessor::restoreMidiMappingsFromState(juce::ValueTree& state)
 {
-    juce::String text = "[MidiLearn]\n";
-    for (int cc = 0; cc < midiCCCount; ++cc)
-        if (midiMapping[static_cast<std::size_t>(cc)].isNotEmpty())
-            text += midiMapping[static_cast<std::size_t>(cc)]
-                 + "=" + juce::String(cc) + "\n";
-    getSettingsDirectory().getChildFile("MidiLearn.ini")
-        .replaceWithText(text);
+    const juce::ScopedLock lock(midiStateLock);
+    const auto mappings = state.getChildWithName("MidiLearnMappings");
+    // Replace, never merge. A project saved before this feature has no map.
+    midiMapping.fill(juce::String());
+    if (mappings.isValid())
+    {
+        for (int i = 0; i < mappings.getNumChildren(); ++i)
+        {
+            const auto entry = mappings.getChild(i);
+            if (!entry.hasType("Mapping")) continue;
+            const auto id = entry.getProperty("target").toString();
+            const auto ccText = entry.getProperty("cc").toString();
+            if (id.isEmpty() || !isMidiLearnTarget(id) || ccText.isEmpty()
+                || ccText.length() > 3 || !ccText.containsOnly("0123456789")) continue;
+            const int cc = ccText.getIntValue();
+            if (cc < 0 || cc >= midiCCCount) continue;
+            for (auto& mapped : midiMapping) if (mapped == id) mapped.clear();
+            midiMapping[static_cast<std::size_t>(cc)] = id;
+        }
+    }
+    // Strip all instance-only children before replacing the parameter tree.
+    for (int i = state.getNumChildren(); --i >= 0;)
+        if (state.getChild(i).hasType("MidiLearnMappings"))
+            state.removeChild(i, nullptr);
+    midiArmedId.clear();
+    midiArmAfter = 0;
+    midiLastDrained = 0;
+    midiConsumed.fill(0);
+    midiCaptureGeneration.fetch_add(1, std::memory_order_release);
+    updateMidiCapture();
+}
+
+void DuskAudioProcessor::notifyMidiMappingChanged()
+{
+    // Mapping edits are non-parameter project changes, even when the learned
+    // control value itself does not change. Let the host mark its state dirty.
+    updateHostDisplay(juce::AudioProcessorListener::ChangeDetails().withNonParameterStateChanged(true));
 }
 
 int DuskAudioProcessor::getMidiLearnCC(const juce::String& id) const
 {
-    if (id.isEmpty())
-        return -1;
+    const juce::ScopedLock lock(midiStateLock);
+    if (id.isEmpty()) return -1;
     for (int cc = 0; cc < midiCCCount; ++cc)
-        if (midiMapping[static_cast<std::size_t>(cc)] == id)
-            return cc;
+        if (midiMapping[static_cast<std::size_t>(cc)] == id) return cc;
     return -1;
 }
 
 void DuskAudioProcessor::updateMidiCapture()
 {
-    const bool needed = midiArmedId.isNotEmpty()
-        || std::any_of(midiMapping.begin(), midiMapping.end(),
-            [](const juce::String& id) { return id.isNotEmpty(); });
+    const bool needed = midiArmedId.isNotEmpty() || std::any_of(midiMapping.begin(), midiMapping.end(),
+        [](const juce::String& id) { return id.isNotEmpty(); });
     midiCaptureEnabled.store(needed, std::memory_order_release);
-    if (needed)
-    {
-        if (! isTimerRunning())
-            startTimerHz(60);
-    }
-    else
-        stopTimer();
+    if (needed) { if (!isTimerRunning()) startTimerHz(60); }
+    else stopTimer();
 }
 
 void DuskAudioProcessor::armMidiLearn(const juce::String& id)
 {
-    if (! isMidiLearnTarget(id))
-        return;
+    const juce::ScopedLock lock(midiStateLock);
+    if (!isMidiLearnTarget(id)) return;
     midiArmAfter = midiLatest.load(std::memory_order_acquire) >> 14;
     midiArmedId = id;
     updateMidiCapture();
@@ -456,99 +472,113 @@ void DuskAudioProcessor::armMidiLearn(const juce::String& id)
 
 void DuskAudioProcessor::cancelMidiLearn()
 {
+    const juce::ScopedLock lock(midiStateLock);
     midiArmedId.clear();
     updateMidiCapture();
 }
 
 void DuskAudioProcessor::clearMidiLearn(const juce::String& id)
 {
-    if (midiArmedId == id)
-        midiArmedId.clear();
-    const int cc = getMidiLearnCC(id);
-    if (cc >= 0)
+    bool changed = false;
     {
-        midiMapping[static_cast<std::size_t>(cc)].clear();
-        saveMidiMappings();
+        const juce::ScopedLock lock(midiStateLock);
+        if (midiArmedId == id) midiArmedId.clear();
+        const int cc = getMidiLearnCC(id);
+        if (cc >= 0)
+        {
+            midiMapping[static_cast<std::size_t>(cc)].clear();
+            changed = true;
+        }
+        updateMidiCapture();
     }
-    updateMidiCapture();
+    if (changed) notifyMidiMappingChanged();
 }
 
 void DuskAudioProcessor::captureMidiCC(const juce::MidiBuffer& midi) noexcept
 {
-    if (! midiCaptureEnabled.load(std::memory_order_acquire))
-        return;
+    if (!midiCaptureEnabled.load(std::memory_order_acquire)) return;
+    const auto generation = midiCaptureGeneration.load(std::memory_order_acquire);
+    if (midiCaptureAcknowledged.load(std::memory_order_relaxed) != generation)
+    {
+        // Only the producer resets its own mailboxes. Preserve the monotonic
+        // serial so arming during a state restore also remains well defined.
+        for (auto& event : midiIncoming) event.store(0, std::memory_order_relaxed);
+        for (auto& first : midiFirstValue) first.store(0, std::memory_order_relaxed);
+        midiLatest.store(0, std::memory_order_relaxed);
+        midiCaptureAcknowledged.store(generation, std::memory_order_release);
+    }
     for (const auto event : midi)
     {
-        if (event.numBytes != 3 || (event.data[0] & 0xf0) != 0xb0)
-            continue;
+        if (event.numBytes != 3 || (event.data[0] & 0xf0) != 0xb0) continue;
         const int cc = event.data[1] & 0x7f;
-        if (cc >= midiCCCount)
-            continue;
+        if (cc >= midiCCCount) continue;
         const int value = event.data[2] & 0x7f;
         const auto index = static_cast<std::size_t>(cc);
         if (midiIncoming[index].load(std::memory_order_relaxed) == 0)
             midiFirstValue[index].store(value, std::memory_order_relaxed);
-        const auto packed = (++midiSerial << 14)
-            | (static_cast<std::uint64_t>(cc) << 7)
+        const auto packed = (++midiSerial << 14) | (static_cast<std::uint64_t>(cc) << 7)
             | static_cast<std::uint64_t>(value);
-        midiIncoming[index].store(packed, std::memory_order_release);
+        midiIncoming[static_cast<std::size_t>(cc)].store(packed, std::memory_order_release);
         midiLatest.store(packed, std::memory_order_release);
     }
 }
 
 void DuskAudioProcessor::timerCallback()
 {
-    const auto latest = midiLatest.load(std::memory_order_acquire);
-    if (latest == midiLastDrained)
-        return;
-    midiLastDrained = latest;
-    if (midiArmedId.isNotEmpty() && (latest >> 14) > midiArmAfter)
+    bool mappingChanged = false;
     {
-        const auto cc = static_cast<std::size_t>((latest >> 7) & 0x7f);
-        if (cc < midiMapping.size())
+        const juce::ScopedLock lock(midiStateLock);
+        if (midiCaptureAcknowledged.load(std::memory_order_acquire)
+            != midiCaptureGeneration.load(std::memory_order_acquire)) return;
+        const auto latest = midiLatest.load(std::memory_order_acquire);
+        if (latest == midiLastDrained) return;
+        midiLastDrained = latest;
+        if (midiArmedId.isNotEmpty() && (latest >> 14) > midiArmAfter)
         {
-            for (auto& id : midiMapping)
-                if (id == midiArmedId)
-                    id.clear();
-            midiMapping[cc] = midiArmedId;
-            midiArmedId.clear();
-            saveMidiMappings();
-            // The learning gesture sets the starting position without moving
-            // the pattern. Subsequent messages use their exact signed change.
+            const auto cc = static_cast<std::size_t>((latest >> 7) & 0x7f);
+            if (cc < midiMapping.size())
+            {
+                for (std::size_t i = 0; i < midiMapping.size(); ++i)
+                {
+                    if (midiMapping[i] != midiArmedId) continue;
+                    midiMapping[i].clear();
+                }
+                mappingChanged = true;
+                midiMapping[cc] = midiArmedId;
+                midiArmedId.clear();
+                // The learning gesture sets the starting position without moving
+                // the pattern. Subsequent messages use their exact signed change.
+                if (isSequencerNudge(midiMapping[cc]))
+                    midiConsumed[cc] = latest;
+                else
+                    // Preserve the existing behaviour for absolute controls.
+                    applyMidiLearnValue(midiMapping[cc], static_cast<int>(latest & 0x7f));
+            }
+        }
+        for (std::size_t cc = 0; cc < midiIncoming.size(); ++cc)
+        {
+            const auto event = midiIncoming[cc].load(std::memory_order_acquire);
+            const auto previous = midiConsumed[cc];
+            if (event == previous) continue;
+            midiConsumed[cc] = event;
             if (isSequencerNudge(midiMapping[cc]))
-                midiConsumed[cc] = latest;
-            else
-                // Preserve the existing behaviour for absolute controls.
-                applyMidiLearnValue(midiMapping[cc],
-                                    static_cast<int>(latest & 0x7f));
+            {
+                // Absolute differences telescope: intermediate positions can be
+                // coalesced without losing any net circular displacement.
+                const int before = previous == 0
+                    ? midiFirstValue[cc].load(std::memory_order_relaxed)
+                    : static_cast<int>(previous & 0x7f);
+                const int shift = dca::interfaceState::absoluteNudgeDelta(
+                    before, static_cast<int>(event & 0x7f));
+                if (shift != 0)
+                    nudgeSequencerPattern(midiMapping[cc] == gateNudgeLearnId, shift);
+                continue;
+            }
+            if (midiMapping[cc].isEmpty()) continue;
+            applyMidiLearnValue(midiMapping[cc], static_cast<int>(event & 0x7f));
         }
     }
-    for (std::size_t cc = 0; cc < midiIncoming.size(); ++cc)
-    {
-        const auto event = midiIncoming[cc].load(std::memory_order_acquire);
-        const auto previous = midiConsumed[cc];
-        if (event == previous)
-            continue;
-        midiConsumed[cc] = event;
-        if (isSequencerNudge(midiMapping[cc]))
-        {
-            // Absolute differences telescope: intermediate positions can be
-            // coalesced without losing any net circular displacement.
-            const int before = previous == 0
-                ? midiFirstValue[cc].load(std::memory_order_relaxed)
-                : static_cast<int>(previous & 0x7f);
-            const int shift = dca::interfaceState::absoluteNudgeDelta(
-                before, static_cast<int>(event & 0x7f));
-            if (shift != 0)
-                nudgeSequencerPattern(
-                    midiMapping[cc] == gateNudgeLearnId, shift);
-            continue;
-        }
-        if (midiMapping[cc].isEmpty())
-            continue;
-        applyMidiLearnValue(midiMapping[cc],
-                            static_cast<int>(event & 0x7f));
-    }
+    if (mappingChanged) notifyMidiMappingChanged();
 }
 
 bool DuskAudioProcessor::isMidiLearnTarget(const juce::String& id) const
@@ -942,6 +972,9 @@ juce::Result DuskAudioProcessor::loadPresetFromFile(
     restored.removeProperty("currentPresetPath", nullptr);
     restored.removeProperty("editorZoomPercent", nullptr);
     restored.removeProperty("colourLockSuppressed", nullptr);
+    for (int i = restored.getNumChildren(); --i >= 0;)
+        if (restored.getChild(i).hasType("MidiLearnMappings"))
+            restored.removeChild(i, nullptr);
     setSavedParameterState(restored);
     parameters.replaceState(restored);
     colourLockSuppressed.store(false);
@@ -996,6 +1029,18 @@ DuskAudioProcessor::createParameterLayout()
 
     const auto percentageAttributes = juce::AudioParameterFloatAttributes()
         .withLabel("%");
+    const auto sequencerDepthOffsetAttributes = juce::AudioParameterFloatAttributes()
+        .withStringFromValueFunction([](float value, int)
+        {
+            const auto percent = value * 100.0f;
+            return std::abs(percent) < 0.05f
+                ? juce::String("0%")
+                : juce::String(percent, 1) + "%";
+        })
+        .withValueFromStringFunction([](const juce::String& text)
+        {
+            return text.getFloatValue() * 0.01f;
+        });
     const auto targetDepthAttributes = juce::AudioParameterFloatAttributes()
         .withStringFromValueFunction([](float value, int)
         {
@@ -1135,6 +1180,73 @@ DuskAudioProcessor::createParameterLayout()
                        && ! trimmed.containsIgnoreCase("ms")
                 ? value * 1000.0f : value;
         });
+
+    // Designer units are display-only conversions of the existing DSP
+    // controls. Keep their raw ranges, defaults and automation unchanged.
+    const auto designerLinearAttributes = [](float scale, float offset,
+                                              const juce::String& unit,
+                                              int decimals)
+    {
+        return juce::AudioParameterFloatAttributes()
+            .withLabel(unit.trim())
+            .withStringFromValueFunction([=](float raw, int)
+            {
+                const float value = raw * scale + offset;
+                const float displayValue = std::abs(value)
+                    < 0.5f * std::pow(10.0f, -decimals) ? 0.0f : value;
+                return juce::String(displayValue, decimals) + unit;
+            })
+            .withValueFromStringFunction([=](const juce::String& text)
+            {
+                return (text.getFloatValue() - offset) / scale;
+            });
+    };
+    const auto designerExponentialAttributes = [](
+        float base, float ratio, const juce::String& unit,
+        bool time, bool frequency)
+    {
+        return juce::AudioParameterFloatAttributes()
+            .withLabel(unit.trim())
+            .withStringFromValueFunction([=](float raw, int)
+            {
+                const float value = base * std::pow(ratio, raw * 0.01f);
+                if (time)
+                    return value >= 1000.0f
+                        ? juce::String(value * 0.001f, 2) + " s"
+                        : juce::String(value, value < 100.0f ? 1 : 0) + "ms";
+                if (frequency)
+                    return juce::String(juce::roundToInt(value)) + "Hz";
+                return juce::String(value, 2) + unit;
+            })
+            .withValueFromStringFunction([=](const juce::String& text)
+            {
+                float value = text.getFloatValue();
+                if ((time && text.trim().endsWithIgnoreCase("s")
+                          && ! text.trim().endsWithIgnoreCase("ms"))
+                    || (frequency && text.containsIgnoreCase("kHz")))
+                    value *= 1000.0f;
+                return 100.0f * std::log(juce::jlimit(base, base * ratio, value)
+                                          / base) / std::log(ratio);
+            });
+    };
+    const auto formantSpreadAttributes = designerLinearAttributes(
+        0.06f, 0.0f, "st", 2);
+    const auto phaserSpreadAttributes = designerLinearAttributes(
+        0.057f, 0.3f, "oct", 2);
+    const auto phaserStereoAttributes = designerLinearAttributes(
+        0.09f, 0.0f, "st", 2);
+    const auto vactrolRiseAttributes = designerExponentialAttributes(
+        0.5f, 160.0f, " ms", true, false);
+    const auto vactrolFallAttributes = designerExponentialAttributes(
+        5.0f, 300.0f, " ms", true, false);
+    const auto korgFeedbackToneAttributes = designerExponentialAttributes(
+        20.0f, 100.0f, " Hz", false, true);
+    const auto spectralWidthAttributes = designerExponentialAttributes(
+        0.55f, 18.181818f, "Q", false, false);
+    const auto spectralPatternAttributes = designerLinearAttributes(
+        0.035f, 0.5f, "cyc", 2);
+    const auto spectralShiftAttributes = designerLinearAttributes(
+        1.8f, 0.0f, juce::String::charToString(0x00b0), 1);
 
     juce::StringArray architectureNames;
     for (const auto& descriptor : dusk::architecture::descriptors)
@@ -1323,7 +1435,7 @@ DuskAudioProcessor::createParameterLayout()
         juce::ParameterID(ParameterIds::filter1FormantSpread, 1),
         "Filter 1 Formant Spread",
         juce::NormalisableRange<float>(-100.0f, 100.0f, 0.1f), 0.0f,
-        percentageAttributes));
+        formantSpreadAttributes));
     layout.push_back(std::make_unique<APF>(
         juce::ParameterID(ParameterIds::filter1FormantTilt, 1),
         "Filter 1 Formant Tilt",
@@ -1352,7 +1464,7 @@ DuskAudioProcessor::createParameterLayout()
         juce::ParameterID(ParameterIds::filter1PhaserSpread, 1),
         "Filter 1 Phaser Spread",
         juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 50.0f,
-        percentageAttributes));
+        phaserSpreadAttributes));
     layout.push_back(std::make_unique<APF>(
         juce::ParameterID(ParameterIds::filter1PhaserSkew, 1),
         "Filter 1 Phaser Skew",
@@ -1372,7 +1484,7 @@ DuskAudioProcessor::createParameterLayout()
         juce::ParameterID(ParameterIds::filter1PhaserStereo, 1),
         "Filter 1 Phaser Stereo",
         juce::NormalisableRange<float>(-100.0f, 100.0f, 0.1f), 0.0f,
-        percentageAttributes));
+        phaserStereoAttributes));
     layout.push_back(std::make_unique<APF>(
         juce::ParameterID(ParameterIds::filter1Slope, 1),
         "Filter 1 Slope",
@@ -1557,7 +1669,7 @@ DuskAudioProcessor::createParameterLayout()
         juce::ParameterID(ParameterIds::filter2FormantSpread, 1),
         "Filter 2 Formant Spread",
         juce::NormalisableRange<float>(-100.0f, 100.0f, 0.1f), 0.0f,
-        percentageAttributes));
+        formantSpreadAttributes));
     layout.push_back(std::make_unique<APF>(
         juce::ParameterID(ParameterIds::filter2FormantTilt, 1),
         "Filter 2 Formant Tilt",
@@ -1586,7 +1698,7 @@ DuskAudioProcessor::createParameterLayout()
         juce::ParameterID(ParameterIds::filter2PhaserSpread, 1),
         "Filter 2 Phaser Spread",
         juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 50.0f,
-        percentageAttributes));
+        phaserSpreadAttributes));
     layout.push_back(std::make_unique<APF>(
         juce::ParameterID(ParameterIds::filter2PhaserSkew, 1),
         "Filter 2 Phaser Skew",
@@ -1606,7 +1718,7 @@ DuskAudioProcessor::createParameterLayout()
         juce::ParameterID(ParameterIds::filter2PhaserStereo, 1),
         "Filter 2 Phaser Stereo",
         juce::NormalisableRange<float>(-100.0f, 100.0f, 0.1f), 0.0f,
-        percentageAttributes));
+        phaserStereoAttributes));
     layout.push_back(std::make_unique<APF>(
         juce::ParameterID(ParameterIds::filter2Slope, 1),
         "Filter 2 Slope",
@@ -1652,7 +1764,11 @@ DuskAudioProcessor::createParameterLayout()
     layout.push_back(std::make_unique<APF>(
         juce::ParameterID(ParameterIds::mix, 1), "Mix",
         juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 35.0f,
-        percentageAttributes));
+        juce::AudioParameterFloatAttributes().withLabel("%")
+            .withStringFromValueFunction([](float value, int)
+            { return juce::String(2.0f * value - 100.0f, 1); })
+            .withValueFromStringFunction([](const juce::String& text)
+            { return juce::jlimit(0.0f, 100.0f, 50.0f + 0.5f * text.getFloatValue()); })));
     layout.push_back(std::make_unique<APF>(
         juce::ParameterID(ParameterIds::output, 1), "Output", outputRange,
         0.0f, juce::AudioParameterFloatAttributes().withLabel("dB")));
@@ -1679,7 +1795,7 @@ DuskAudioProcessor::createParameterLayout()
         "Sequencer Range Link", false));
     layout.push_back(std::make_unique<APC>(
         juce::ParameterID("sequencerDirection", 1), "Sequencer Direction",
-        juce::StringArray { "Loop", "Bounce", "Reverse", "Played", "Random" },
+        juce::StringArray { "Loop", "Bounce", "Reverse", "Played", "Random", "Once" },
         0));
     layout.push_back(std::make_unique<APB>(
         juce::ParameterID("sequencerBipolar", 1), "Sequencer Bipolar", false));
@@ -1696,10 +1812,12 @@ DuskAudioProcessor::createParameterLayout()
         targetDepthAttributes));
     layout.push_back(std::make_unique<APF>(
         juce::ParameterID("sequencerPeak", 1), "Sequencer Depth",
-        juce::NormalisableRange<float>(-1.0f, 1.0f, 0.001f), 0.0f));
+        juce::NormalisableRange<float>(-1.0f, 1.0f, 0.001f), 0.0f,
+        sequencerDepthOffsetAttributes));
     layout.push_back(std::make_unique<APF>(
         juce::ParameterID("sequencerMove", 1), "Sequencer Offset",
-        juce::NormalisableRange<float>(-1.0f, 1.0f, 0.001f), 0.0f));
+        juce::NormalisableRange<float>(-1.0f, 1.0f, 0.001f), 0.0f,
+        sequencerDepthOffsetAttributes));
     layout.push_back(std::make_unique<APF>(
         juce::ParameterID("sequencerHue", 1), "Sequencer Hue",
         juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), 0.5f));
@@ -1974,8 +2092,14 @@ DuskAudioProcessor::createParameterLayout()
                 juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f),
                 defaultValue, percentageAttributes));
         };
-        addPercent("VactrolRise", "Rise", 20.0f);
-        addPercent("VactrolFall", "Fall", 45.0f);
+        layout.push_back(std::make_unique<APF>(
+            juce::ParameterID(id("VactrolRise"), 1), name("Rise"),
+            juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f),
+            20.0f, vactrolRiseAttributes));
+        layout.push_back(std::make_unique<APF>(
+            juce::ParameterID(id("VactrolFall"), 1), name("Fall"),
+            juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f),
+            45.0f, vactrolFallAttributes));
         addPercent("VactrolMemory", "Memory", 40.0f);
         addPercent("VactrolLevelCoupling", "LPG Level", 65.0f);
         addPercent("VactrolWarmth", "Warmth", 25.0f);
@@ -2010,7 +2134,10 @@ DuskAudioProcessor::createParameterLayout()
             juce::ParameterID(id("Korg35Bias"), 1), name("Bias"),
             juce::NormalisableRange<float>(-100.0f, 100.0f, 0.1f),
             0.0f, percentageAttributes));
-        addPercent("Korg35FeedbackTone", "Feedback Tone", 35.0f);
+        layout.push_back(std::make_unique<APF>(
+            juce::ParameterID(id("Korg35FeedbackTone"), 1), name("Feedback Tone"),
+            juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f),
+            35.0f, korgFeedbackToneAttributes));
         addPercent("Korg35BassLoss", "Bass Loss", 45.0f);
         addPercent("Korg35ResonanceCompensation",
                    "Resonance Compensation", 50.0f);
@@ -2050,15 +2177,15 @@ DuskAudioProcessor::createParameterLayout()
         layout.push_back(std::make_unique<APF>(
             juce::ParameterID(id("SpectralWidth"), 1), name("Width"),
             juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 45.0f,
-            percentageAttributes));
+            spectralWidthAttributes));
         layout.push_back(std::make_unique<APF>(
             juce::ParameterID(id("SpectralPattern"), 1), name("Pattern"),
             juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 35.0f,
-            percentageAttributes));
+            spectralPatternAttributes));
         layout.push_back(std::make_unique<APF>(
             juce::ParameterID(id("SpectralShift"), 1), name("Shift"),
             juce::NormalisableRange<float>(-100.0f, 100.0f, 0.1f), 0.0f,
-            percentageAttributes));
+            spectralShiftAttributes));
         layout.push_back(std::make_unique<APF>(
             juce::ParameterID(id("SpectralContrast"), 1), name("Contrast"),
             juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 55.0f,
@@ -2463,6 +2590,9 @@ std::optional<float> DuskAudioProcessor::getSequencerAnimatedNormalised(
         || choice > static_cast<int>(sequencerAnimatedNormalised.size())
         || load(raw.bypass) >= 0.5f
         || load(raw.sequencerEnabled) < 0.5f
+        || (juce::roundToInt(load(raw.sequencerDirection))
+                == static_cast<int>(dusk::sequencer::Direction::once)
+            && activeSequencerStep.load(std::memory_order_relaxed) < 0)
         || ! isSequencerTargetAssigned(choice))
         return std::nullopt;
     const float value = sequencerAnimatedNormalised[
@@ -3130,6 +3260,7 @@ void DuskAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
     resetSmoother(bypassValue, load(raw.bypass) >= 0.5f ? 1.0f : 0.0f);
     sequencerFreePhase = 0.0;
     sequencerHeldNotes = 0;
+    sequencerOnceRunning = false;
     previousSequencerCanonical = 1.0f;
     sequencerGateGain = 1.0f;
 }
@@ -4492,7 +4623,7 @@ void DuskAudioProcessor::processBlock(
     const bool sequenceEnabled = load(raw.sequencerEnabled) >= 0.5f;
     const bool hostSync = load(raw.sequencerHostSync) >= 0.5f;
     const auto direction = static_cast<dusk::sequencer::Direction>(
-        juce::jlimit(0, 4, static_cast<int>(std::lround(
+        juce::jlimit(0, 5, static_cast<int>(std::lround(
             load(raw.sequencerDirection)))));
 
     juce::Optional<juce::AudioPlayHead::PositionInfo> hostPosition;
@@ -4506,7 +4637,25 @@ void DuskAudioProcessor::processBlock(
             if (std::isfinite(*hostBpm) && *hostBpm > 0.0)
                 bpm = juce::jlimit(10.0, 1000.0, *hostBpm);
 
+    const bool onceMode = direction == dusk::sequencer::Direction::once;
+    int onceTriggerOffset = 0;
     bool phraseTriggered = false;
+    if (! sequenceEnabled || ! onceMode)
+        sequencerOnceRunning = false;
+    if (sequenceEnabled && onceMode)
+    {
+        for (const auto metadata : midi)
+            if (metadata.getMessage().isNoteOn())
+            {
+                phraseTriggered = true;
+                onceTriggerOffset = juce::jlimit(0, sampleCount - 1, metadata.samplePosition);
+            }
+        if (phraseTriggered)
+        {
+            sequencerOnceRunning = true;
+            previousSequencerCanonical = 0.5f;
+        }
+    }
     if (sequenceEnabled && direction == dusk::sequencer::Direction::played)
     {
         for (const auto metadata : midi)
@@ -4554,7 +4703,8 @@ void DuskAudioProcessor::processBlock(
     std::array<float, choiceCount + dusk::sequencer::targetPositionGroupCount>
         targetDepths;
     targetDepths.fill(-1.0f);
-    if (sequenceEnabled)
+    const bool sequenceModulating = sequenceEnabled && (! onceMode || sequencerOnceRunning);
+    if (sequenceModulating)
     {
         for (size_t slot = 0; slot < raw.sequencerTargets.size(); ++slot)
         {
@@ -4600,12 +4750,12 @@ void DuskAudioProcessor::processBlock(
     const double phaseIncrement = bpm / (
         60.0 * beatsPerStep * currentSampleRate);
     if (phraseTriggered)
-        sequencerFreePhase = 0.0;
+        sequencerFreePhase = onceMode ? -static_cast<double>(onceTriggerOffset) * phaseIncrement : 0.0;
     double gatePhaseAtBlockStart = sequencerFreePhase;
     double sequencePhase = sequencerFreePhase
         + 0.5 * static_cast<double>(sampleCount) * phaseIncrement;
     if (sequenceEnabled && hostSync
-        && direction != dusk::sequencer::Direction::played
+        && direction != dusk::sequencer::Direction::played && ! onceMode
         && hostPosition.hasValue())
         if (const auto ppq = hostPosition->getPpqPosition())
             if (std::isfinite(*ppq))
@@ -4613,9 +4763,9 @@ void DuskAudioProcessor::processBlock(
                 sequencePhase = *ppq / beatsPerStep;
                 gatePhaseAtBlockStart = sequencePhase;
             }
-    if (sequenceEnabled)
+    if (sequenceModulating)
         sequencerFreePhase += static_cast<double>(sampleCount) * phaseIncrement;
-    if (sequencerFreePhase > 1048576.0)
+    if (! onceMode && sequencerFreePhase > 1048576.0)
         sequencerFreePhase = std::fmod(
             sequencerFreePhase,
             static_cast<double>(dusk::sequencer::stepCount * 8));
@@ -4635,19 +4785,25 @@ void DuskAudioProcessor::processBlock(
     const float release = juce::jlimit(0.0f, 1.0f, modulatedPrevious(
         dusk::sequencer::sequencerReleaseTargetChoice,
         raw.sequencerRelease));
+    const int onceLength = lastStep - firstStep + 1;
+    const bool onceBlockRunning = onceMode && sequencerOnceRunning;
+    const bool sequenceActive = sequenceEnabled && (! onceMode ||
+        (onceBlockRunning && dusk::sequencer::oncePhaseActive(sequencePhase, onceLength)));
+    if (onceBlockRunning && sequencerFreePhase >= onceLength)
+        sequencerOnceRunning = false;
     int activeStep = -1;
-    float canonical = 1.0f;
-    if (sequenceEnabled)
+    float canonical = onceMode ? 0.5f : 1.0f;
+    if (sequenceActive)
         canonical = dusk::sequencer::evaluate(
             steps, sequencePhase, firstStep, lastStep, direction,
             attack, release, &activeStep);
     previousSequencerCanonical = canonical;
     activeSequencerStep.store(activeStep, std::memory_order_relaxed);
 
-    const auto sequenced = [&modulate, canonical](
+    const auto sequenced = [&modulate, canonical, sequenceActive](
         int target, const std::atomic<float>* parameter)
     {
-        return modulate(target, parameter, canonical);
+        return sequenceActive ? modulate(target, parameter, canonical) : load(parameter);
     };
     driveValue[0].setTargetValue(juce::jlimit(
         0.0f, 1.0f, sequenced(
@@ -5502,7 +5658,7 @@ void DuskAudioProcessor::processBlock(
         0, 3, juce::roundToInt(load(raw.sequencerGateMode)));
     bool gateFollowsPhase = sequenceEnabled && gateMode != 3;
     float blockGateTarget = 1.0f;
-    if (gateFollowsPhase)
+    if (gateFollowsPhase && ! onceMode)
     {
         using GateStep = dusk::sequencer::GateStepMode;
         const auto first = gateSteps.begin() + firstStep;
@@ -5719,7 +5875,9 @@ void DuskAudioProcessor::processBlock(
         const float dryL = left[sample];
         const float dryR = right != nullptr ? right[sample] : dryL;
         float gateTarget = blockGateTarget;
-        if (gateFollowsPhase)
+        if (gateFollowsPhase && (! onceMode || (onceBlockRunning
+            && dusk::sequencer::oncePhaseActive(gatePhaseAtBlockStart
+                + static_cast<double>(sample) * phaseIncrement, onceLength))))
         {
             const auto position = dusk::sequencer::positionForPhase(
                 gatePhaseAtBlockStart
@@ -5820,12 +5978,14 @@ void DuskAudioProcessor::processBlock(
 
 void DuskAudioProcessor::getStateInformation(juce::MemoryBlock& destination)
 {
+    const juce::ScopedLock lock(midiStateLock);
     auto state = parameters.copyState();
     state.setProperty("editorZoomPercent", getEditorZoomPercent(), nullptr);
     (void)isSequencerColourLocked();
     state.setProperty("colourLockSuppressed",
                       colourLockSuppressed.load(), nullptr);
     state.setProperty("schemaVersion", stateSchemaVersion, nullptr);
+    writeMidiMappingsToState(state);
     if (const auto xml = state.createXml())
         copyXmlToBinary(*xml, destination);
 }
@@ -5839,6 +5999,8 @@ void DuskAudioProcessor::setStateInformation(const void* data, int size)
     if (static_cast<int>(state.getProperty("schemaVersion", 0))
         != stateSchemaVersion)
         return;
+    const juce::ScopedLock lock(midiStateLock);
+    restoreMidiMappingsFromState(state);
     if (state.hasProperty("editorZoomPercent"))
         setEditorZoomPercent(static_cast<int>(
             state.getProperty("editorZoomPercent")));

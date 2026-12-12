@@ -1,4 +1,5 @@
 #pragma once
+#include "SortedChoiceAttachment.h"
 
 #include "PluginProcessor.h"
 #include "CompactRadioStyle.h"
@@ -59,6 +60,16 @@ private:
                     onInitReset();
                 return;
             }
+            // Latch precision for the gesture: changing the native drag
+            // sensitivity halfway through an absolute drag would jump the value.
+            if (normalDragSensitivity > 0)
+                setMouseDragSensitivity(normalDragSensitivity);
+            normalDragSensitivity = 0;
+            if (event.mods.isLeftButtonDown() && event.mods.isShiftDown())
+            {
+                normalDragSensitivity = getMouseDragSensitivity();
+                setMouseDragSensitivity(normalDragSensitivity * 5);
+            }
             juce::Slider::mouseDown(event);
         }
         void mouseDrag(const juce::MouseEvent& event) override
@@ -74,12 +85,28 @@ private:
                 return;
             }
             juce::Slider::mouseUp(event);
+            if (normalDragSensitivity > 0)
+            {
+                setMouseDragSensitivity(normalDragSensitivity);
+                normalDragSensitivity = 0;
+            }
+        }
+        void mouseWheelMove(const juce::MouseEvent& event,
+                            const juce::MouseWheelDetails& wheel) override
+        {
+            // Keep JUCE's native parameter gestures, range mapping and minimum
+            // discrete increment; scale only the wheel movement.
+            auto adjusted = wheel;
+            if (event.mods.isShiftDown())
+            {
+                adjusted.deltaX *= 0.2f;
+                adjusted.deltaY *= 0.2f;
+            }
+            juce::Slider::mouseWheelMove(event, adjusted);
         }
         void mouseDoubleClick(const juce::MouseEvent& event) override
         {
-            if (! event.mods.isLeftButtonDown() || middleResetGesture
-                || event.mods.isMiddleButtonDown()
-                || event.mods.isRightButtonDown())
+            if (!event.mods.isLeftButtonDown() || middleResetGesture || event.mods.isMiddleButtonDown() || event.mods.isRightButtonDown())
                 return;
             if (onSavedStateReset != nullptr)
             {
@@ -98,6 +125,7 @@ private:
         double detentRadius = 0.0;
         bool centreDetentEnabled = false;
         bool middleResetGesture = false;
+        int normalDragSensitivity = 0;
     };
 
     class SteppedComboBox final : public juce::ComboBox
@@ -168,6 +196,7 @@ private:
         std::function<juce::String()> parameterIdProvider;
         bool dragHandleOnly = false;
         bool dragHandleRight = false;
+        bool fixedCaptionWidth = false;
         void setTargetAppearance(bool assigned, juce::Colour accent);
         void refreshThemeColour();
         void paint(juce::Graphics&) override;
@@ -183,6 +212,11 @@ private:
         ParameterDragLabel label;
         std::unique_ptr<SliderAttachment> attachment;
         juce::String help;
+        juce::String fullHelpTitle;
+        juce::String getHelpTitle() const
+        {
+            return fullHelpTitle.isNotEmpty() ? fullHelpTitle : label.getText();
+        }
         juce::String parameterId;
     };
 
@@ -522,7 +556,24 @@ private:
         filter2DistortionPlacementAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>
         filter1PowerAttachment, filter2PowerAttachment;
-    juce::ToggleButton bypassButton;
+    // Keep the larger paint bounds for the glow, but only the visible power
+    // circle is interactive. Use the same diameter property as the renderer.
+    class BypassToggle final : public juce::ToggleButton
+    {
+    public:
+        bool hitTest(int x, int y) override
+        {
+            if (!juce::ToggleButton::hitTest(x, y))
+                return false;
+            const auto centre = getLocalBounds().toFloat().getCentre();
+            const float radius = 0.5f * static_cast<float>(
+                getProperties().getWithDefault("ledDiameter", 24.0f));
+            const float dx = static_cast<float>(x) - centre.x;
+            const float dy = static_cast<float>(y) - centre.y;
+            return dx * dx + dy * dy <= radius * radius;
+        }
+    };
+    BypassToggle bypassButton;
     std::unique_ptr<juce::ParameterAttachment> bypassAttachment;
     juce::ToggleButton mixLockButton;
     juce::ToggleButton presetBrowserButton;
@@ -539,6 +590,8 @@ private:
     juce::ToggleButton randomButton { "!!!" };
     juce::ToggleButton midiLearnButton;
     juce::ToggleButton sequencerButton { "SEQ" };
+    juce::ToggleButton sequencerPowerButton;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> sequencerPowerAttachment;
     juce::ToggleButton filter1ModelMenuButton { "..." };
     juce::ToggleButton filter2ModelMenuButton { "..." };
     std::unique_ptr<SequencerPanel> sequencerPanel;

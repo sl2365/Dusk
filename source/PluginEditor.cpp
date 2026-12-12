@@ -782,10 +782,11 @@ public:
     public:
         StepGrid(DuskAudioProcessor& audioProcessor,
                  LookAndFeel& sharedLookAndFeelToUse,
-                 LookAndFeel& compactLookAndFeelToUse)
+                 LookAndFeel& compactLookAndFeelToUse,
+                 std::function<void(const juce::String&)> helpCallback)
             : processor(audioProcessor),
               sharedPopupLookAndFeel(sharedLookAndFeelToUse),
-              compactPopupLookAndFeel(compactLookAndFeelToUse)
+              compactPopupLookAndFeel(compactLookAndFeelToUse), stepHelp(std::move(helpCallback))
         {
             for (int step = 0; step < dusk::sequencer::stepCount; ++step)
             {
@@ -804,8 +805,8 @@ public:
                 "sequencerAttack");
             release = processor.parameters.getRawParameterValue(
                 "sequencerRelease");
-            setMouseCursor(juce::MouseCursor::CrosshairCursor);
-            setTooltip("Click or drag vertically to set the sequencer steps");
+            setMouseCursor(juce::MouseCursor::NormalCursor);
+            setTooltip("Click or drag vertically to set the sequencer steps; scroll to adjust; hold Shift before dragging or scrolling for fine adjustment");
         }
 
         void setAccent(juce::Colour colour)
@@ -827,8 +828,7 @@ public:
         void paint(juce::Graphics& graphics) override
         {
             const auto whole = getLocalBounds().toFloat();
-            graphics.setColour(duskTheme::ink(
-                *this, juce::Colour(0xff10151a)));
+            graphics.setColour(duskTheme::ink(*this, juce::Colour(0xff10151a)));
             graphics.fillRoundedRectangle(whole, 5.0f);
             const auto graph = graphBounds();
             const float columnWidth = graph.getWidth()
@@ -892,8 +892,7 @@ public:
                     x, graph.getY(), columnWidth, graph.getHeight());
                 if ((step / 4) % 2 != 0)
                 {
-                    graphics.setColour(duskTheme::ink(
-                        *this, juce::Colour(0x0dffffff)));
+                    graphics.setColour(duskTheme::ink(*this, juce::Colour(0x0dffffff)));
                     graphics.fillRect(cell);
                 }
                 if (step == active)
@@ -922,14 +921,12 @@ public:
                         juce::jmax(1.0f, columnWidth - 2.0f),
                         juce::jmax(0.0f, graph.getHeight() * displayed));
                 }
-                graphics.setColour(duskTheme::ink(
-                    *this, juce::Colour(0x553b4650)));
+                graphics.setColour(duskTheme::ink(*this, juce::Colour(0x553b4650)));
                 graphics.drawVerticalLine(juce::roundToInt(x + columnWidth),
                                            graph.getY(), graph.getBottom());
                 if (step % 4 == 0)
                 {
-                    graphics.setColour(duskTheme::ink(
-                        *this, knobLabelColour));
+                    graphics.setColour(duskTheme::ink(*this, knobLabelColour));
                     graphics.drawText(juce::String(step + 1),
                         juce::roundToInt(x), 0,
                         juce::roundToInt(columnWidth * 4.0f), 12,
@@ -965,8 +962,7 @@ public:
                         envelope.lineTo(x, y);
                 }
             }
-            graphics.setColour(duskTheme::ink(
-                *this, juce::Colour(0xb0000000)));
+            graphics.setColour(duskTheme::ink(*this, juce::Colour(0xb0000000)));
             graphics.strokePath(envelope, juce::PathStrokeType(3.2f));
             graphics.setColour(accent.brighter(0.50f));
             graphics.strokePath(envelope, juce::PathStrokeType(1.35f));
@@ -975,8 +971,7 @@ public:
                 if (step >= first && step <= last)
                     continue;
                 const float x = graph.getX() + columnWidth * step;
-                graphics.setColour(duskTheme::ink(
-                    *this, juce::Colour(0xb0101419)));
+                graphics.setColour(duskTheme::ink(*this, juce::Colour(0xb0101419)));
                 graphics.fillRect(x, graph.getY(), columnWidth,
                                   graph.getHeight());
             }
@@ -1002,8 +997,7 @@ public:
                 const auto cellAccent = accent.withAlpha(
                     step == active ? 0.95f : 0.72f);
 
-                graphics.setColour(duskTheme::ink(
-                    *this, juce::Colour(0xff111820)));
+                graphics.setColour(duskTheme::ink(*this, juce::Colour(0xff111820)));
                 graphics.fillRoundedRectangle(cell, 2.0f);
                 if (mode == dusk::sequencer::GateStepMode::shortStep)
                 {
@@ -1031,8 +1025,7 @@ public:
                         arrow.startNewSubPath(centre.x + halfWidth, centre.y);
                         arrow.lineTo(centre.x + halfWidth - halfHeight,
                                      centre.y + halfHeight);
-                        graphics.setColour(duskTheme::ink(
-                            *this, juce::Colour(0xff10151a))
+                        graphics.setColour(duskTheme::ink(*this, juce::Colour(0xff10151a))
                                                .withAlpha(0.88f));
                         graphics.strokePath(
                             arrow, juce::PathStrokeType(1.25f));
@@ -1041,14 +1034,12 @@ public:
 
                 graphics.setColour(
                     mode == dusk::sequencer::GateStepMode::off
-                        ? duskTheme::ink(*this, knobTrackColour)
-                        : cellAccent.brighter(0.18f));
+                        ? duskTheme::ink(*this, knobTrackColour) : cellAccent.brighter(0.18f));
                 graphics.drawRoundedRectangle(
                     cell, 2.0f, step == active ? 1.4f : 0.8f);
                 if (step < first || step > last)
                 {
-                    graphics.setColour(duskTheme::ink(
-                        *this, juce::Colour(0xb0101419)));
+                    graphics.setColour(duskTheme::ink(*this, juce::Colour(0xb0101419)));
                     graphics.fillRoundedRectangle(cell, 2.0f);
                 }
             }
@@ -1065,10 +1056,24 @@ public:
                 return;
             }
             lastEditedCell = -1;
+            fineStepIndex = -1;
             editingGateRow = gateBounds().contains(event.position);
             if (editingGateRow)
             {
                 cycleGateMode(event.position);
+                return;
+            }
+            const auto graph = graphBounds();
+            if (event.mods.isShiftDown() && graph.contains(event.position))
+            {
+                const int step = stepAt(event.position, graph);
+                if (auto* parameter = steps[static_cast<std::size_t>(step)])
+                {
+                    fineStepIndex = step;
+                    fineStepAnchor = event.position;
+                    fineStepStart = parameter->convertFrom0to1(parameter->getValue());
+                    updateStepHelp(event.position);
+                }
                 return;
             }
             editAt(event.position);
@@ -1078,23 +1083,57 @@ public:
         {
             if (editingGateRow)
                 return;
+            if (fineStepIndex >= 0)
+            {
+                // Relative precision edit of the selected step, without an
+                // absolute jump on mouse-down or editing neighbouring steps.
+                const float height = juce::jmax(1.0f, graphBounds().getHeight());
+                const float direction = polarityMode == 2 ? -1.0f : 1.0f;
+                const float span = polarityMode == 1 ? 1.0f : 0.5f;
+                const float minimum = polarityMode == 1 ? 0.0f : 0.5f;
+                const float delta = direction * span * 0.2f
+                    * (fineStepAnchor.y - event.position.y) / height;
+                setParameterActualValue(steps[static_cast<std::size_t>(fineStepIndex)],
+                    juce::jlimit(minimum, 1.0f, fineStepStart + delta));
+                updateStepHelp(fineStepAnchor);
+                repaint();
+                return;
+            }
             editAt(event.position);
         }
 
         void mouseUp(const juce::MouseEvent&) override
         {
             lastEditedCell = -1;
+            fineStepIndex = -1;
             editingGateRow = false;
         }
 
-        void applyWaveform(dusk::sequencer::Waveform waveform)
+        void mouseEnter(const juce::MouseEvent& event) override
         {
-            const bool isBipolar = polarityMode == 1;
-            const auto values = dusk::sequencer::makeWaveform(
-                waveform, isBipolar);
-            for (int step = 0; step < dusk::sequencer::stepCount; ++step)
-                setParameterActualValue(steps[static_cast<size_t>(step)],
-                                        values[static_cast<size_t>(step)]);
+            updateStepHelp(event.position);
+        }
+
+        void mouseMove(const juce::MouseEvent& event) override
+        {
+            updateStepHelp(event.position);
+        }
+
+        void mouseWheelMove(const juce::MouseEvent& event,
+                            const juce::MouseWheelDetails& wheel) override
+        {
+            const auto graph = graphBounds();
+            if (! graph.contains(event.position) || wheel.deltaY == 0.0f)
+                return;
+            const int step = stepAt(event.position, graph);
+            auto* parameter = steps[static_cast<std::size_t>(step)];
+            if (parameter == nullptr) return;
+            const float minimum = polarityMode == 1 ? 0.0f : 0.5f;
+            const float delta = (wheel.deltaY > 0.0f ? 1.0f : -1.0f)
+                * (event.mods.isShiftDown() ? 0.005f : 0.025f);
+            const float value = parameter->convertFrom0to1(parameter->getValue());
+            setParameterActualValue(parameter, juce::jlimit(minimum, 1.0f, value + delta));
+            updateStepHelp(event.position);
             repaint();
         }
 
@@ -1113,6 +1152,32 @@ public:
         std::function<void()> onSaveRequested;
 
     private:
+        static int stepAt(juce::Point<float> position, juce::Rectangle<float> graph)
+        {
+            return juce::jlimit(0, dusk::sequencer::stepCount - 1,
+                static_cast<int>(std::floor((position.x - graph.getX()) / graph.getWidth()
+                    * dusk::sequencer::stepCount)));
+        }
+
+        void updateStepHelp(juce::Point<float> position)
+        {
+            const auto graph = graphBounds();
+            juce::String description("Click or drag vertically to set the sequencer steps; scroll to adjust; hold Shift before dragging or scrolling for fine adjustment");
+            if (graph.contains(position))
+            {
+                const int step = stepAt(position, graph);
+                if (auto* parameter = steps[static_cast<std::size_t>(step)])
+                {
+                    const float canonical = parameter->convertFrom0to1(parameter->getValue());
+                    const float value = polarityMode == 1 ? (2.0f * canonical - 1.0f)
+                        : juce::jmax(0.0f, 2.0f * canonical - 1.0f) * (polarityMode == 2 ? -1.0f : 1.0f);
+                    description += " | Step " + juce::String(step + 1) + ": " + juce::String(value * 100.0f, 1) + "%";
+                }
+            }
+            setTooltip(description);
+            if (stepHelp != nullptr) stepHelp(contextHelpText("Steps", description));
+        }
+
         juce::Rectangle<float> graphBounds() const
         {
             const auto gate = gateBounds();
@@ -1178,6 +1243,7 @@ public:
             setParameterActualValue(steps[static_cast<size_t>(step)],
                                     canonical);
             lastEditedCell = step;
+            updateStepHelp(position);
             repaint();
         }
 
@@ -1351,6 +1417,7 @@ public:
         DuskAudioProcessor& processor;
         LookAndFeel& sharedPopupLookAndFeel;
         LookAndFeel& compactPopupLookAndFeel;
+        std::function<void(const juce::String&)> stepHelp;
         std::array<juce::RangedAudioParameter*,
                    dusk::sequencer::stepCount> steps {};
         std::array<juce::RangedAudioParameter*,
@@ -1364,6 +1431,9 @@ public:
         juce::Colour accent { controlAccentColour };
         int polarityMode = 0;
         int lastEditedCell = -1;
+        int fineStepIndex = -1;
+        juce::Point<float> fineStepAnchor;
+        float fineStepStart = 0.5f;
         bool editingGateRow = false;
         inline static std::array<float,
                                  dusk::sequencer::stepCount> clipboard {};
@@ -1655,6 +1725,7 @@ public:
                 if (draggedDepthParameter != nullptr)
                 {
                     dragStartDepth = depthForSlot(slot);
+                    depthDragSensitivity = event.mods.isShiftDown() ? 600.0f : 120.0f;
                     dragStartY = event.y;
                     draggedDepthParameter->beginChangeGesture();
                 }
@@ -1672,12 +1743,10 @@ public:
             if (draggedDepthParameter == nullptr)
                 return;
 
-            const float sensitivity = event.mods.isShiftDown() ? 360.0f
-                                                                : 120.0f;
             const float depth = juce::jlimit(
                 0.0f, 1.0f,
                 dragStartDepth
-                    + static_cast<float>(dragStartY - event.y) / sensitivity);
+                    + static_cast<float>(dragStartY - event.y) / depthDragSensitivity);
             draggedDepthParameter->setValueNotifyingHost(
                 draggedDepthParameter->convertTo0to1(depth));
             setDepthTooltip(depth);
@@ -1805,7 +1874,7 @@ public:
                     const float depth = juce::jlimit(
                         0.0f, 1.0f,
                         parameter->convertFrom0to1(parameter->getValue())
-                            + wheel.deltaY * 0.12f);
+                            + wheel.deltaY * (event.mods.isShiftDown() ? 0.024f : 0.12f));
                     parameter->beginChangeGesture();
                     parameter->setValueNotifyingHost(
                         parameter->convertTo0to1(depth));
@@ -1944,6 +2013,7 @@ public:
                    dusk::sequencer::targetSlotCount> depths {};
         juce::RangedAudioParameter* draggedDepthParameter = nullptr;
         float dragStartDepth = 1.0f;
+        float depthDragSensitivity = 120.0f;
         int dragStartY = 0;
         bool dragOver = false;
         int firstVisibleRow = 0;
@@ -1958,7 +2028,7 @@ public:
         : processor(audioProcessor),
           themeAmount(std::move(themeAmountProvider)),
           showHelp(std::move(helpCallback)),
-          grid(audioProcessor, sharedLookAndFeel, patternMenuLookAndFeel),
+          grid(audioProcessor, sharedLookAndFeel, patternMenuLookAndFeel, showHelp),
           targets(audioProcessor, showHelp, std::move(themeAccentProvider))
     {
         setLookAndFeel(&sharedLookAndFeel);
@@ -2043,6 +2113,8 @@ public:
         enabledButton.getProperties().set("activeColour",
                                           linkLedColour.toString());
         enabledButton.getProperties().set("fixedLedCentreX", 10.0f);
+        hostSync.getProperties().set("activeColour", juce::Colour(0xffffad42).toString());
+        enabledButton.getProperties().set("activeColour", powerLedColour.toString());
         bipolarButton.setClickingTogglesState(false);
         bipolarButton.setToggleState(true, juce::dontSendNotification);
         bipolarButton.getProperties().set("fixedLedCentreX", 9.0f);
@@ -2107,7 +2179,7 @@ public:
         startSlider.setTooltip("Set the first step in the playback range");
         rangeLinkButton.setTooltip("Link Start and End so the range moves without changing length");
         endSlider.setTooltip("Set the last step in the playback range");
-        directionBox.setTooltip("Choose the sequencer playback direction");
+        directionBox.setTooltip("Choose the sequencer playback direction; Once plays the range once per MIDI note-on.");
         colourSlider.setTooltip("Choose the hue used by the steps and assigned target labels");
         saturationSlider.setTooltip("Adjust the saturation of the sequencer colour");
         luminanceSlider.setTooltip("Adjust only the luminance of the sequencer steps");
@@ -2184,8 +2256,12 @@ public:
             syncSequenceSelectors();
         };
 
-        directionBox.addItemList(
-            { "Loop", "Bounce", "Reverse", "Played", "Random" }, 1);
+        directionBox.addItem("Bounce", 2);
+        directionBox.addItem("Loop", 1);
+        directionBox.addItem("Once", 6);
+        directionBox.addItem("Played", 4);
+        directionBox.addItem("Random", 5);
+        directionBox.addItem("Reverse", 3);
         for (auto* box : std::array<juce::ComboBox*, 3>
              {{ &waveformBox, &userSequenceBox, &directionBox }})
         {
@@ -2211,9 +2287,8 @@ public:
             "midiLearnId", "sequencerEnabled");
         rangeLinkButton.getProperties().set(
             "midiLearnId", "sequencerRangeLink");
-        directionAttachment = std::make_unique<
-            juce::AudioProcessorValueTreeState::ComboBoxAttachment>(
-                processor.parameters, "sequencerDirection", directionBox);
+        directionAttachment = std::make_unique<dca::SortedChoiceAttachment>(
+            *processor.parameters.getParameter("sequencerDirection"), directionBox);
         hostSyncAttachment = std::make_unique<
             juce::AudioProcessorValueTreeState::ButtonAttachment>(
                 processor.parameters, "sequencerHostSync", hostSync);
@@ -2298,8 +2373,10 @@ public:
         configureKnob(longGateSlider, 0.65, 0.95, 0.01);
         shortGateSlider.setDoubleClickReturnValue(true, 0.50);
         longGateSlider.setDoubleClickReturnValue(true, 0.90);
-        configureVerticalSlider(peakSlider, -1.0, 1.0, 0.001);
-        configureVerticalSlider(moveSlider, -1.0, 1.0, 0.001);
+        configureKnob(peakSlider, -1.0, 1.0, 0.001);
+        configureKnob(moveSlider, -1.0, 1.0, 0.001);
+        peakSlider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 56, 14);
+        moveSlider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 56, 14);
         peakSlider.setScrollWheelEnabled(true);
         moveSlider.setScrollWheelEnabled(true);
         peakSlider.setCentreDetent(0.0, 0.03);
@@ -2401,12 +2478,22 @@ public:
                 0, 13, juce::roundToInt(value)))]);
         };
         peakSlider.textFromValueFunction = moveSlider.textFromValueFunction
-            = [](double value) { return juce::String(value * 100.0, 0) + "%"; };
+            = [](double value)
+            {
+                const auto percent = value * 100.0;
+                return std::abs(percent) < 0.05
+                    ? juce::String("0%")
+                    : juce::String(percent, 1) + "%";
+            };
+        peakSlider.valueFromTextFunction = moveSlider.valueFromTextFunction
+            = [](const juce::String& text) { return juce::jlimit(-1.0, 1.0, 0.01 * static_cast<double>(text.getFloatValue())); };
         shortGateSlider.textFromValueFunction
             = longGateSlider.textFromValueFunction
             = [](double value) { return juce::String(value * 100.0, 0) + "%"; };
         attackSlider.updateText();
         releaseSlider.updateText();
+        peakSlider.updateText();
+        moveSlider.updateText();
 
         grid.onSaveRequested = [this] { saveUserSequence(); };
         userSequenceBox.setTextWhenNothingSelected("USER");
@@ -2601,8 +2688,8 @@ public:
         moveLabel.setBounds(149, 156, 64, 13);
         attackSlider.setBounds(24, 131, 52, 49);
         releaseSlider.setBounds(90, 131, 52, 49);
-        peakSlider.setBounds(167, 102, 28, 58);
-        moveSlider.setBounds(167, 170, 28, 62);
+        peakSlider.setBounds(153, 102, 56, 40);
+        moveSlider.setBounds(153, 170, 56, 40);
         nudgeLeft.setBounds(27, 204, 20, 20);
         nudgeRight.setBounds(53, 204, 20, 20);
         gateNudgeLeft.setBounds(93, 204, 20, 20);
@@ -2732,6 +2819,13 @@ private:
                 break;
             }
 
+        if (controlTitle.isEmpty())
+            for (auto* box : { &waveformBox, &userSequenceBox, &directionBox })
+                if (isWithin(event.eventComponent, *box))
+                {
+                    controlTitle = box->getName().trim();
+                    break;
+                }
         juce::String title = controlTitle;
         juce::String tooltipText;
         for (auto* component = event.eventComponent;
@@ -2799,17 +2893,6 @@ private:
             control->setAlpha(shouldEnable ? 1.0f : 0.48f);
         }
         repaint();
-    }
-
-    void configureVerticalSlider(juce::Slider& slider, double minimum,
-                                 double maximum, double interval)
-    {
-        slider.setSliderStyle(juce::Slider::LinearVertical);
-        slider.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
-        slider.setRange(minimum, maximum, interval);
-        slider.setMouseDragSensitivity(80);
-        slider.setColour(juce::Slider::rotarySliderFillColourId,
-                         knobIndicatorColour);
     }
 
     std::unique_ptr<SliderAttachment> makeSliderAttachment(
@@ -3020,7 +3103,7 @@ private:
     juce::ToggleButton colourLockButton;
     SteppedComboBox waveformBox;
     SteppedComboBox userSequenceBox;
-    juce::ComboBox directionBox;
+    SteppedComboBox directionBox;
     juce::ToggleButton nudgeLeft;
     juce::ToggleButton nudgeRight;
     juce::ToggleButton gateNudgeLeft;
@@ -3042,16 +3125,15 @@ private:
     ParameterDragLabel moveLabel;
     ParameterDragLabel shortGateLabel;
     ParameterDragLabel longGateLabel;
-    juce::Slider colourSlider;
-    juce::Slider saturationSlider;
-    juce::Slider luminanceSlider;
+    DetentedSlider colourSlider;
+    DetentedSlider saturationSlider;
+    DetentedSlider luminanceSlider;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>
         hostSyncAttachment, enabledAttachment,
         rangeLinkAttachment;
     std::unique_ptr<juce::ParameterAttachment> bipolarModeAttachment,
         negativeModeAttachment, gateModeAttachment;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment>
-        directionAttachment;
+    std::unique_ptr<dca::SortedChoiceAttachment> directionAttachment;
     std::unique_ptr<SliderAttachment> rateAttachment, startAttachment,
         endAttachment, attackAttachment, releaseAttachment, peakAttachment,
         moveAttachment, colourAttachment, saturationAttachment,
@@ -3751,8 +3833,12 @@ void DuskAudioProcessorEditor::ParameterDragLabel::paint(
     // Keep the caption itself centred over its knob.  The drag marker belongs
     // to this same label component, but sits one measured space outside the
     // centred caption so it cannot pull the visible control name sideways.
-    graphics.drawFittedText(caption, getLocalBounds(),
-                            getJustificationType(), 1, 0.72f);
+    if (fixedCaptionWidth)
+        graphics.drawText(caption, getLocalBounds(),
+                          getJustificationType(), false);
+    else
+        graphics.drawFittedText(caption, getLocalBounds(),
+                                getJustificationType(), 1, 0.72f);
     const float captionWidth = juce::GlyphArrangement::getStringWidth(
         labelFont, caption);
     const float markerAdvance = juce::GlyphArrangement::getStringWidth(
@@ -3766,9 +3852,13 @@ void DuskAudioProcessorEditor::ParameterDragLabel::paint(
     // Give the glyphs a little drawing room beyond their typographic advance;
     // otherwise JUCE can clip the outer colon at small GUI scales.
     constexpr float markerPadding = 2.0f;
-    const int markerLeft = juce::roundToInt(markerX - markerPadding);
     const int markerWidth = juce::jmax(
         1, juce::roundToInt(markerAdvance + markerPadding * 2.0f));
+    const int naturalMarkerLeft = juce::roundToInt(markerX - markerPadding);
+    const int markerLeft = fixedCaptionWidth
+        ? juce::jlimit(0, juce::jmax(0, getWidth() - markerWidth),
+                       naturalMarkerLeft)
+        : naturalMarkerLeft;
     graphics.drawText("::", markerLeft, 0, markerWidth, getHeight(),
                       getJustificationType(), false);
 }
@@ -3951,7 +4041,13 @@ void DuskAudioProcessorEditor::LookAndFeel::drawRotarySlider(
     if (slider.getProperties().contains("animatedNormalised"))
         position = juce::jlimit(0.0f, 1.0f, static_cast<float>(
             slider.getProperties()["animatedNormalised"]));
-    const auto radius = static_cast<float>(juce::jmin(width, height)) * 0.40f + 2.0f;
+    const auto knobExtent = static_cast<float>(juce::jmin(width, height));
+    const auto standardRadius = knobExtent * 0.40f + 2.0f;
+    const auto radius = static_cast<bool>(slider.getProperties().getWithDefault(
+        "afterglowTopBarKnob", false))
+        ? juce::jmin(standardRadius, knobExtent * 0.5f - 2.0f)
+        : standardRadius;
+
     const auto centre = juce::Point<float>(static_cast<float>(x + width) * 0.5f,
                                            static_cast<float>(y + height) * 0.5f);
     const auto angle = startAngle + position * (endAngle - startAngle);
@@ -4237,7 +4333,9 @@ void DuskAudioProcessorEditor::LookAndFeel::drawToggleButton(
         {
             g.setFont(juce::Font(juce::FontOptions(9.0f, juce::Font::bold)));
             g.drawFittedText(button.getButtonText(),
-                             button.getLocalBounds().reduced(5, 2),
+                             (static_cast<bool>(button.getProperties().getWithDefault("hasSequencerPower", false))
+                                 ? button.getLocalBounds().withTrimmedLeft(16)
+                                 : button.getLocalBounds()).reduced(5, 2),
                              juce::Justification::centred, 1);
         }
         else if (rangeLinkIcon)
@@ -4542,176 +4640,127 @@ DuskAudioProcessorEditor::LookAndFeel::getOptionsForComboBoxPopupMenu(
         .withStandardItemHeight(label.getHeight());
 }
 
-class DuskAudioProcessorEditor::MidiLearnOverlay final
-    : public juce::Component
+class DuskAudioProcessorEditor::MidiLearnOverlay final : public juce::Component
 {
 public:
-    explicit MidiLearnOverlay(DuskAudioProcessorEditor& owner)
-        : editor(owner)
+    explicit MidiLearnOverlay(DuskAudioProcessorEditor& e) : editor(e)
     {
+        setMouseCursor(juce::MouseCursor::NormalCursor);
     }
-
     void refresh()
     {
         std::vector<Target> next;
-        const auto add = [this, &next](
-            juce::Component& component, const juce::String& id,
-            juce::Rectangle<int> local, bool circle)
+        const auto add = [&](juce::Component& component, const juce::String& id, juce::Rectangle<int> local, bool circle)
         {
-            if (id.isEmpty() || ! component.isShowing()
-                || ! component.isEnabled()
-                || ! editor.processor.isMidiLearnTarget(id))
-                return;
-            auto bounds = getLocalArea(&component, local).toFloat();
-            if (bounds.isEmpty())
-                return;
-            for (auto& target : next)
-            {
-                if (target.id == id)
-                {
-                    target.bounds = target.bounds.getUnion(bounds);
-                    target.circle = false;
-                    return;
-                }
-            }
-            next.push_back(
-                { id, bounds, circle, editor.processor.getMidiLearnCC(id),
-                  editor.processor.getArmedMidiLearn() == id });
+            if (id.isEmpty() || !component.isShowing() || !component.isEnabled()
+                || !editor.processor.isMidiLearnTarget(id)) return;
+            auto b = getLocalArea(&component, local).toFloat();
+            if (b.isEmpty()) return;
+            for (auto& t : next)
+                // The header SEQ LED and panel ON LED share one parameter,
+                // but must have separate hit areas and outlines.
+                if (t.id == id && id != "sequencerEnabled")
+                { t.bounds = t.bounds.getUnion(b); t.circle = false; return; }
+            next.push_back({ id, b, circle, editor.processor.getMidiLearnCC(id), editor.processor.getArmedMidiLearn() == id });
         };
-        const auto scan = [this, &add](const auto& self,
-                                       juce::Component& parent) -> void
+        const auto scan = [&](const auto& self, juce::Component& parent) -> void
         {
             for (int i = 0; i < parent.getNumChildComponents(); ++i)
             {
                 auto* child = parent.getChildComponent(i);
-                if (child == this || ! child->isShowing())
-                    continue;
-                const auto id = child->getProperties().getWithDefault(
-                    "midiLearnId", juce::var()).toString();
+                if (child == this || !child->isShowing()) continue;
+                const auto id = child->getProperties().getWithDefault("midiLearnId", juce::var()).toString();
                 if (id.isNotEmpty())
                 {
                     if (auto* slider = dynamic_cast<juce::Slider*>(child))
                     {
                         const auto style = slider->getSliderStyle();
-                        const bool rotary = style == juce::Slider::Rotary
-                            || style == juce::Slider::RotaryHorizontalDrag
-                            || style == juce::Slider::RotaryVerticalDrag
-                            || style
-                                == juce::Slider::RotaryHorizontalVerticalDrag;
-                        auto bounds = slider->getLookAndFeel()
-                            .getSliderLayout(*slider).sliderBounds;
+                        const bool rotary = style == juce::Slider::Rotary || style == juce::Slider::RotaryHorizontalDrag
+                            || style == juce::Slider::RotaryVerticalDrag || style == juce::Slider::RotaryHorizontalVerticalDrag;
+                        auto b = slider->getLookAndFeel().getSliderLayout(*slider).sliderBounds;
                         if (rotary)
                         {
-                            const auto size = juce::jmin(
-                                bounds.getWidth(), bounds.getHeight());
-                            const int diameter = juce::jmin(
-                                size,
-                                juce::roundToInt(size * 0.8f + 7.0f));
-                            bounds = juce::Rectangle<int>(diameter, diameter)
-                                .withCentre(bounds.getCentre());
+                            const auto size = juce::jmin(b.getWidth(), b.getHeight());
+                            const int diameter = juce::jmin(size, juce::roundToInt(size * 0.8f + 7.0f));
+                            b = juce::Rectangle<int>(diameter, diameter).withCentre(b.getCentre());
                         }
-                        add(*child, id, bounds, rotary);
+                        add(*child, id, b, rotary);
                     }
-                    else
-                        add(*child, id, child->getLocalBounds(), false);
+                    else add(*child, id, child->getLocalBounds(), false);
                     continue;
                 }
                 self(self, *child);
             }
         };
         scan(scan, editor.content);
-        if (editor.sequencerOpen && editor.sequencerPanel != nullptr)
-            editor.sequencerPanel->visitMidiDepths(add);
-        if (next != targets)
-        {
-            targets = std::move(next);
-            repaint();
-        }
+        if (editor.sequencerOpen && editor.sequencerPanel != nullptr) editor.sequencerPanel->visitMidiDepths(add);
+        if (next != targets) { targets = std::move(next); repaint(); }
     }
-
-    bool hitTest(int x, int y) override
+    bool hitTest(int, int) override
     {
-        return find({ static_cast<float>(x), static_cast<float>(y) })
-            != nullptr;
+        // Receive mouse moves across the whole panel so underlying controls
+        // cannot show their own hand cursor outside a MIDI target.
+        return true;
     }
-
+    void mouseEnter(const juce::MouseEvent& event) override { updateHoverCursor(event.position); }
+    void mouseMove(const juce::MouseEvent& event) override { updateHoverCursor(event.position); }
+    void mouseDrag(const juce::MouseEvent& event) override { updateHoverCursor(event.position); }
+    void mouseExit(const juce::MouseEvent&) override
+    {
+        setMouseCursor(juce::MouseCursor::NormalCursor);
+    }
     void mouseDown(const juce::MouseEvent& event) override
     {
         const auto* target = find(event.position);
-        if (target == nullptr)
-            return;
+        if (target == nullptr) return;
         const auto id = target->id;
         if (event.mods.isRightButtonDown())
         {
             editor.processor.clearMidiLearn(id);
-            editor.information.setText(
-                "MIDI LEARN | Assignment cleared.",
-                juce::dontSendNotification);
+            editor.information.setText("MIDI LEARN | Assignment cleared.", juce::dontSendNotification);
         }
         else if (event.mods.isLeftButtonDown())
         {
             editor.processor.armMidiLearn(id);
             const auto* parameter = editor.processor.parameters.getParameter(id);
-            if (id == "sequencerStepNudge"
-                || id == "sequencerGateNudge")
-            {
-                editor.information.setText(
-                    "MIDI LEARN | Turn an absolute MIDI CC knob for "
-                        + juce::String(id == "sequencerStepNudge"
-                                           ? "STEPS" : "GATE")
-                        + " nudge.",
+            if (id == "sequencerStepNudge" || id == "sequencerGateNudge")
+                editor.information.setText("MIDI LEARN | Turn an absolute MIDI CC knob for "
+                    + juce::String(id == "sequencerStepNudge" ? "STEPS" : "GATE") + " nudge.",
                     juce::dontSendNotification);
-            }
             else
-            {
-                const auto targetName = parameter != nullptr
-                    ? parameter->getName(64)
-                    : id == "sequencerWaveformAction"
-                        ? juce::String("WAVEFORM")
-                        : id == "sequencerUserWaveformAction"
-                            ? juce::String("USER") : id;
-                editor.information.setText(
-                    "MIDI LEARN | Move a MIDI controller for "
-                        + targetName + ".",
-                    juce::dontSendNotification);
-            }
+                editor.information.setText("MIDI LEARN | Move a MIDI controller for " + (parameter != nullptr ? parameter->getName(64) : (id == "sequencerWaveformAction" ? juce::String("WAVEFORM") : id == "sequencerUserWaveformAction" ? juce::String("USER") : id)) + ".", juce::dontSendNotification);
         }
         refresh();
     }
-
     void paint(juce::Graphics& g) override
     {
         for (const auto& target : targets)
         {
-            const auto colour = target.armed
-                ? duskTheme::ink(*this, juce::Colour(0xffffd46a))
-                : duskTheme::ink(*this, juce::Colour(0xff69bfff));
-            g.setColour(colour.withAlpha(
-                target.cc >= 0 || target.armed ? 1.0f : 0.7f));
-            if (target.circle)
-                g.drawEllipse(target.bounds, 1.5f);
-            else
-                g.drawRoundedRectangle(target.bounds, 2.0f, 1.3f);
+            const auto colour = target.armed ? duskTheme::ink(*this, juce::Colour(0xffffd46a)) : duskTheme::ink(*this, juce::Colour(0xff69bfff));
+            g.setColour(colour.withAlpha(target.cc >= 0 || target.armed ? 1.0f : 0.7f));
+            if (target.circle) g.drawEllipse(target.bounds, 1.5f);
+            else g.drawRoundedRectangle(target.bounds, 2.0f, 1.3f);
             if (target.cc >= 0)
             {
-                const auto badge = juce::Rectangle<float>(22.0f, 12.0f)
-                    .withCentre({ target.bounds.getCentreX(),
-                                  target.bounds.getBottom() - 3.0f });
-                g.setColour(duskTheme::ink(
-                    *this, juce::Colour(0xff316b9f)));
+                const auto badge = juce::Rectangle<float>(22.0f, 12.0f).withCentre(
+                    { target.bounds.getCentreX(), target.bounds.getBottom() - 3.0f });
+                g.setColour(duskTheme::ink(*this, juce::Colour(0xff316b9f)));
                 g.fillRoundedRectangle(badge, 3.0f);
-                g.setColour(duskTheme::ink(
-                    *this, juce::Colour(0xffa8d8ff)));
+                g.setColour(duskTheme::ink(*this, juce::Colour(0xffa8d8ff)));
                 g.drawRoundedRectangle(badge, 3.0f, 0.8f);
                 g.setColour(juce::Colours::white);
                 g.setFont(juce::FontOptions(9.0f, juce::Font::bold));
-                g.drawText(juce::String(target.cc), badge.toNearestInt(),
-                           juce::Justification::centred, false);
+                g.drawText(juce::String(target.cc), badge.toNearestInt(), juce::Justification::centred, false);
             }
         }
     }
-
 private:
+    void updateHoverCursor(juce::Point<float> position)
+    {
+        setMouseCursor(find(position) != nullptr
+            ? juce::MouseCursor::PointingHandCursor
+            : juce::MouseCursor::NormalCursor);
+    }
     struct Target
     {
         juce::String id;
@@ -4719,31 +4768,34 @@ private:
         bool circle;
         int cc;
         bool armed;
-        bool operator==(const Target& other) const
-        {
-            return id == other.id && bounds == other.bounds
-                && circle == other.circle && cc == other.cc
-                && armed == other.armed;
-        }
+        bool operator==(const Target& t) const { return id == t.id && bounds == t.bounds && circle == t.circle && cc == t.cc && armed == t.armed; }
     };
-
     const Target* find(juce::Point<float> point) const
     {
         for (auto it = targets.rbegin(); it != targets.rend(); ++it)
         {
-            const auto badge = juce::Rectangle<float>(22.0f, 12.0f)
-                .withCentre({ it->bounds.getCentreX(),
-                              it->bounds.getBottom() - 3.0f });
-            if (it->bounds.contains(point)
-                || (it->cc >= 0 && badge.contains(point)))
+            bool inside = it->bounds.contains(point);
+            if (inside && it->circle)
+            {
+                const auto centre = it->bounds.getCentre();
+                const auto dx = point.x - centre.x;
+                const auto dy = point.y - centre.y;
+                const auto radius = it->bounds.getWidth() * 0.5f;
+                inside = dx * dx + dy * dy <= radius * radius;
+            }
+            if (inside || (it->cc >= 0
+                && juce::Rectangle<float>(22.0f, 12.0f)
+                    .withCentre({ it->bounds.getCentreX(),
+                                  it->bounds.getBottom() - 3.0f })
+                    .contains(point)))
                 return &*it;
         }
         return nullptr;
     }
-
     DuskAudioProcessorEditor& editor;
     std::vector<Target> targets;
 };
+
 
 DuskAudioProcessorEditor::DuskAudioProcessorEditor(DuskAudioProcessor& p)
     : AudioProcessorEditor(&p), processor(p), responseDisplay(p)
@@ -4780,7 +4832,7 @@ DuskAudioProcessorEditor::DuskAudioProcessorEditor(DuskAudioProcessor& p)
     logoMenuButton.onClick = [this] { showLogoZoomMenu(); };
     content.addAndMakeVisible(logoMenuButton);
 
-    versionLabel.setText("v1.32.2", juce::dontSendNotification);
+    versionLabel.setText("v1.33.4", juce::dontSendNotification);
     versionLabel.setJustificationType(juce::Justification::centred);
     versionLabel.setColour(juce::Label::textColourId, knobIndicatorColour);
     versionLabel.setFont(juce::Font(juce::FontOptions(8.5f,
@@ -4847,44 +4899,44 @@ DuskAudioProcessorEditor::DuskAudioProcessorEditor(DuskAudioProcessor& p)
         "filter2Resonance", "RES",
         "Filter 2 resonance. Each filter and architecture keeps completely independent state and settings.");
     filter1ResonanceShapeDial = addDial(
-        "filter1ResonanceShape", "RES SHAPE",
+        "filter1ResonanceShape", "RS SHP",
         "Shape Filter 1's resonance response. Turn left for a restrained, gradual build or right for an earlier, more aggressive peak. The centre position preserves the original Clean SVF response.");
     filter2ResonanceShapeDial = addDial(
-        "filter2ResonanceShape", "RES SHAPE",
+        "filter2ResonanceShape", "RS SHP",
         "Shape Filter 2's resonance response independently. Negative values soften the build, positive values make it more immediate, and zero preserves the original response.");
     filter1ResonanceShapeDial->slider.setCentreDetent(0.0, 2.0);
     filter2ResonanceShapeDial->slider.setCentreDetent(0.0, 2.0);
     filter1ResonanceShapeDial->slider.setDoubleClickReturnValue(true, 0.0);
     filter2ResonanceShapeDial->slider.setDoubleClickReturnValue(true, 0.0);
     filter1BassLossDial = addDial(
-        "filter1BassLoss", "BASS LOSS",
+        "filter1BassLoss", "BS LOSS",
         "Model Filter 1's resonance-linked low-end thinning. At 0% the current Clean SVF response is unchanged; higher values progressively reduce deep bass as effective resonance rises.");
     filter2BassLossDial = addDial(
-        "filter2BassLoss", "BASS LOSS",
+        "filter2BassLoss", "BS LOSS",
         "Model Filter 2's resonance-linked low-end thinning independently. The effect follows Resonance and Resonance Shape, and naturally disappears at the non-resonant 6 dB slope.");
     filter1BassLossDial->slider.setDoubleClickReturnValue(true, 0.0);
     filter2BassLossDial->slider.setDoubleClickReturnValue(true, 0.0);
     filter1ResonanceLimitDial = addDial(
-        "filter1ResonanceLimit", "RES LIMIT",
+        "filter1ResonanceLimit", "RS LMT",
         "Set Filter 1's maximum available resonance independently from the basic RES position. Lower values create a restrained model; 100% preserves the current full range.");
     filter2ResonanceLimitDial = addDial(
-        "filter2ResonanceLimit", "RES LIMIT",
+        "filter2ResonanceLimit", "RS LMT",
         "Set Filter 2's maximum available resonance. This model-level ceiling applies consistently to LPF, BPF, HPF, Notch and Peak responses.");
     filter1ResonanceLimitDial->slider.setDoubleClickReturnValue(true, 100.0);
     filter2ResonanceLimitDial->slider.setDoubleClickReturnValue(true, 100.0);
     filter1CoreSaturationDial = addDial(
-        "filter1CoreSaturation", "CORE SAT",
+        "filter1CoreSaturation", "CR SAT",
         "Add memory-safe saturation to Filter 1's completed core signal. The upper range is deliberately pronounced; 0% remains exactly transparent.");
     filter2CoreSaturationDial = addDial(
-        "filter2CoreSaturation", "CORE SAT",
+        "filter2CoreSaturation", "CR SAT",
         "Add independent memory-safe saturation to Filter 2. It preserves the linear small-signal response while becoming strongly coloured near maximum.");
     filter1CoreSaturationDial->slider.setDoubleClickReturnValue(true, 0.0);
     filter2CoreSaturationDial->slider.setDoubleClickReturnValue(true, 0.0);
     filter1SaturationAsymmetryDial = addDial(
-        "filter1SaturationAsymmetry", "SAT ASYM",
+        "filter1SaturationAsymmetry", "ASYM",
         "Give Filter 1 different positive and negative saturation thresholds. 0% is symmetrical; Core Sat must be above 0%.");
     filter2SaturationAsymmetryDial = addDial(
-        "filter2SaturationAsymmetry", "SAT ASYM",
+        "filter2SaturationAsymmetry", "ASYM",
         "Reverse Filter 2's stronger saturation polarity by moving left or right. The asymmetric difference remains DC-blocked.");
     filter1SaturationAsymmetryDial->slider.setCentreDetent(0.0, 2.0);
     filter2SaturationAsymmetryDial->slider.setCentreDetent(0.0, 2.0);
@@ -4893,34 +4945,34 @@ DuskAudioProcessorEditor::DuskAudioProcessorEditor(DuskAudioProcessor& p)
     filter2SaturationAsymmetryDial->slider.setDoubleClickReturnValue(
         true, 0.0);
     filter1PoleSpreadDial = addDial(
-        "filter1PoleSpread", "POLE SPRD",
+        "filter1PoleSpread", "POLES",
         "Separate Filter 1's cascaded poles by up to three octaves above 12 dB/octave, strongly broadening and reshaping the transition.");
     filter2PoleSpreadDial = addDial(
-        "filter2PoleSpread", "POLE SPRD",
+        "filter2PoleSpread", "POLES",
         "Separate Filter 2's cascaded poles above 12 dB/octave independently. The response graph shows the resulting transition shape; the control has no effect at 12 dB/octave or below.");
     filter1PoleSpreadDial->slider.setDoubleClickReturnValue(true, 0.0);
     filter2PoleSpreadDial->slider.setDoubleClickReturnValue(true, 0.0);
     filter1FeedbackDial = addDial(
-        "filter1Feedback", "FEEDBACK",
+        "filter1Feedback", "FDBK",
         "Return Filter 1's previous completed output into its core. Higher values intensify resonance and can become self-sustaining; the dedicated bounded return keeps the feedback state controlled.");
     filter2FeedbackDial = addDial(
-        "filter2Feedback", "FEEDBACK",
+        "filter2Feedback", "FDBK",
         "Return Filter 2's previous completed output into its core independently. The response display follows the linear feedback response before nonlinear limiting takes over.");
     filter1FeedbackDial->slider.setDoubleClickReturnValue(true, 0.0);
     filter2FeedbackDial->slider.setDoubleClickReturnValue(true, 0.0);
     filter1FeedbackLimitDial = addDial(
-        "filter1FeedbackLimit", "FB LIMIT",
+        "filter1FeedbackLimit", "FB LMT",
         "Set Filter 1's feedback-return ceiling from 0.1 to 8. Lower values compress oscillation earlier; Feedback must be above 0%.");
     filter2FeedbackLimitDial = addDial(
-        "filter2FeedbackLimit", "FB LIMIT",
+        "filter2FeedbackLimit", "FB LMT",
         "Set Filter 2's feedback-return ceiling independently. The limiter preserves a unity small-signal response, so the graph shows Feedback while this control shapes high-level behaviour.");
     filter1FeedbackLimitDial->slider.setDoubleClickReturnValue(true, 50.0);
     filter2FeedbackLimitDial->slider.setDoubleClickReturnValue(true, 50.0);
     filter1LadderStageSaturationDial = addDial(
-        "filter1LadderStageSaturation", "STAGE SAT",
+        "filter1LadderStageSaturation", "STG SAT",
         "Saturate every Filter 1 Ladder stage. The upper range now compresses strongly while retaining unity small-signal response.");
     filter2LadderStageSaturationDial = addDial(
-        "filter2LadderStageSaturation", "STAGE SAT",
+        "filter2LadderStageSaturation", "STG SAT",
         "Set Filter 2 Ladder stage saturation independently. This is internal architecture colour, separate from the selectable Pre/Post distortion bank.");
     filter1LadderFeedbackSaturationDial = addDial(
         "filter1LadderFeedbackSaturation", "FB SAT",
@@ -4929,10 +4981,10 @@ DuskAudioProcessorEditor::DuskAudioProcessorEditor(DuskAudioProcessor& p)
         "filter2LadderFeedbackSaturation", "FB SAT",
         "Saturate Filter 2's Ladder resonance return independently. This changes feedback character rather than stage colour and has no effect while Resonance is 0%.");
     filter1LadderResonanceCompensationDial = addDial(
-        "filter1LadderResonanceCompensation", "RES COMP",
+        "filter1LadderResonanceCompensation", "RS CMP",
         "Restore Filter 1 Ladder level as Resonance rises, reaching four-times input gain at the maximum combined setting.");
     filter2LadderResonanceCompensationDial = addDial(
-        "filter2LadderResonanceCompensation", "RES COMP",
+        "filter2LadderResonanceCompensation", "RS CMP",
         "Compensate Filter 2 Ladder resonance independently. The response graph follows this low-level gain compensation exactly.");
     filter1LadderStageSaturationDial->slider.setDoubleClickReturnValue(
         true, 35.0);
@@ -4947,22 +4999,22 @@ DuskAudioProcessorEditor::DuskAudioProcessorEditor(DuskAudioProcessor& p)
     filter2LadderResonanceCompensationDial->slider
         .setDoubleClickReturnValue(true, 50.0);
     filter1OtaCellDriveDial = addDial(
-        "filter1OtaCellDrive", "CELL DRIVE",
+        "filter1OtaCellDrive", "CELL DR",
         "Drive Filter 1's OTA cells internally. The upper range now compresses aggressively while 0% remains linear.");
     filter2OtaCellDriveDial = addDial(
-        "filter2OtaCellDrive", "CELL DRIVE",
+        "filter2OtaCellDrive", "CELL DR",
         "Drive Filter 2's OTA cells independently. This is architecture colour inside the integrator chain, separate from the selectable Pre/Post distortion bank.");
     filter1OtaFeedbackDampingDial = addDial(
-        "filter1OtaFeedbackDamping", "FB DAMP",
+        "filter1OtaFeedbackDamping", "FB DMP",
         "Darken and progressively restrain Filter 1's OTA resonance return. Resonance must be above 0% for an audible result.");
     filter2OtaFeedbackDampingDial = addDial(
-        "filter2OtaFeedbackDamping", "FB DAMP",
+        "filter2OtaFeedbackDamping", "FB DMP",
         "Darken Filter 2's OTA resonance return independently. It has no audible effect while Resonance is 0% and is included in the calculated response.");
     filter1OtaResonanceCompensationDial = addDial(
-        "filter1OtaResonanceCompensation", "RES COMP",
+        "filter1OtaResonanceCompensation", "RS CMP",
         "Restore Filter 1 OTA level as Resonance rises, reaching four-times input gain at the maximum combined setting.");
     filter2OtaResonanceCompensationDial = addDial(
-        "filter2OtaResonanceCompensation", "RES COMP",
+        "filter2OtaResonanceCompensation", "RS CMP",
         "Restore Filter 2 OTA resonance level independently. The response display follows this low-level compensation exactly.");
     filter1OtaCellDriveDial->slider.setDoubleClickReturnValue(true, 35.0);
     filter2OtaCellDriveDial->slider.setDoubleClickReturnValue(true, 35.0);
@@ -4993,16 +5045,16 @@ DuskAudioProcessorEditor::DuskAudioProcessorEditor(DuskAudioProcessor& p)
         "filter2CombDamping", "DAMPING",
         "Darken Filter 2 Comb's delayed branch independently from Filter 1.");
     filter1CombFineTuneDial = addDial(
-        "filter1CombFineTune", "FINE TUNE",
+        "filter1CombFineTune", "FINE",
         "Tune Filter 1 Comb by plus or minus 100 cents without changing its displayed base Frequency.");
     filter2CombFineTuneDial = addDial(
-        "filter2CombFineTune", "FINE TUNE",
+        "filter2CombFineTune", "FINE",
         "Tune Filter 2 Comb by plus or minus 100 cents independently.");
     filter1CombPolarityDial = addDial(
-        "filter1CombPolarity", "POLARITY",
+        "filter1CombPolarity", "POLAR",
         "Move Filter 1 Comb continuously between negative and positive delayed polarity. The centre removes the delayed branch.");
     filter2CombPolarityDial = addDial(
-        "filter2CombPolarity", "POLARITY",
+        "filter2CombPolarity", "POLAR",
         "Set Filter 2 Comb's delayed polarity independently; zero removes its comb effect.");
     filter1CombStereoSpreadDial = addDial(
         "filter1CombStereoSpread", "STEREO",
@@ -5011,22 +5063,22 @@ DuskAudioProcessorEditor::DuskAudioProcessorEditor(DuskAudioProcessor& p)
         "filter2CombStereoSpread", "STEREO",
         "Detune Filter 2 Comb across the stereo field independently from Filter 1.");
     filter1CombDispersionDial = addDial(
-        "filter1CombDispersion", "DISPERSION",
+        "filter1CombDispersion", "DISP",
         "Add phase dispersion inside Filter 1 Comb's delayed branch, smearing its evenly spaced resonance pattern.");
     filter2CombDispersionDial = addDial(
-        "filter2CombDispersion", "DISPERSION",
+        "filter2CombDispersion", "DISP",
         "Add independent phase dispersion to Filter 2 Comb's delayed branch.");
     filter1CombLoopSaturationDial = addDial(
-        "filter1CombLoopSaturation", "LOOP SAT",
+        "filter1CombLoopSaturation", "LP SAT",
         "Saturate Filter 1 Comb's delayed branch while preserving its small-signal level at 0%. High settings compress ringing strongly.");
     filter2CombLoopSaturationDial = addDial(
-        "filter2CombLoopSaturation", "LOOP SAT",
+        "filter2CombLoopSaturation", "LP SAT",
         "Saturate Filter 2 Comb's delayed branch independently from the selectable distortion model.");
     filter1CombFeedbackLimitDial = addDial(
-        "filter1CombFeedbackLimit", "FB LIMIT",
+        "filter1CombFeedbackLimit", "FB LMT",
         "Set Filter 1 Comb's high-level feedback ceiling. Lower values restrain ringing earlier without changing the graph's small-signal response.");
     filter2CombFeedbackLimitDial = addDial(
-        "filter2CombFeedbackLimit", "FB LIMIT",
+        "filter2CombFeedbackLimit", "FB LMT",
         "Set Filter 2 Comb's high-level feedback ceiling independently.");
     for (auto* dial : { filter1CombFineTuneDial, filter2CombFineTuneDial,
                         filter1CombPolarityDial, filter2CombPolarityDial,
@@ -5063,22 +5115,22 @@ DuskAudioProcessorEditor::DuskAudioProcessorEditor(DuskAudioProcessor& p)
         "filter2FormantFocus", "FOCUS",
         "Set Filter 2's formant sharpness and prominence independently; higher values create more focused vowel peaks.");
     filter1FormantOneLevelDial = addDial(
-        "filter1FormantOneLevel", "F1 LEVEL",
+        "filter1FormantOneLevel", "F1 LVL",
         "Set the lowest Filter 1 formant band's contribution from silent to twice its natural level.");
     filter2FormantOneLevelDial = addDial(
-        "filter2FormantOneLevel", "F1 LEVEL",
+        "filter2FormantOneLevel", "F1 LVL",
         "Set Filter 2's lowest formant band level independently.");
     filter1FormantTwoLevelDial = addDial(
-        "filter1FormantTwoLevel", "F2 LEVEL",
+        "filter1FormantTwoLevel", "F2 LVL",
         "Set Filter 1's middle formant band level; this band carries much of the vowel identity.");
     filter2FormantTwoLevelDial = addDial(
-        "filter2FormantTwoLevel", "F2 LEVEL",
+        "filter2FormantTwoLevel", "F2 LVL",
         "Set Filter 2's middle formant band level independently.");
     filter1FormantThreeLevelDial = addDial(
-        "filter1FormantThreeLevel", "F3 LEVEL",
+        "filter1FormantThreeLevel", "F3 LVL",
         "Set Filter 1's highest formant band level to control vocal presence and articulation.");
     filter2FormantThreeLevelDial = addDial(
-        "filter2FormantThreeLevel", "F3 LEVEL",
+        "filter2FormantThreeLevel", "F3 LVL",
         "Set Filter 2's highest formant band level independently.");
     filter1FormantBandwidthDial = addDial(
         "filter1FormantBandwidth", "WIDTH",
@@ -5088,10 +5140,10 @@ DuskAudioProcessorEditor::DuskAudioProcessorEditor(DuskAudioProcessor& p)
         "Scale Filter 2's three formant bandwidths independently from its main Focus control.");
     filter1FormantSpreadDial = addDial(
         "filter1FormantSpread", "SPREAD",
-        "Compress or expand Filter 1's outer formants around the middle band by up to half an octave.");
+        "Move Filter 1's outer formants oppositely by up to 6 semitones around the middle band.");
     filter2FormantSpreadDial = addDial(
         "filter2FormantSpread", "SPREAD",
-        "Compress or expand Filter 2's outer formant spacing independently.");
+        "Move Filter 2's outer formants oppositely by up to 6 semitones around the middle band.");
     filter1FormantTiltDial = addDial(
         "filter1FormantTilt", "TILT",
         "Tilt Filter 1's formant balance from low and throaty to high and bright without moving the band frequencies.");
@@ -5144,10 +5196,10 @@ DuskAudioProcessorEditor::DuskAudioProcessorEditor(DuskAudioProcessor& p)
         "Set Filter 2's all-pass stage density independently without resetting any stage state.");
     filter1PhaserSpreadDial = addDial(
         "filter1PhaserSpread", "SPREAD",
-        "Expand Filter 1's all-pass stages around Frequency, from a tight cluster to a broad six-octave pattern.");
+        "Set Filter 1's nominal paired-stage spread (0.3-6 octaves) around Frequency; Skew and frequency limits affect actual spacing.");
     filter2PhaserSpreadDial = addDial(
         "filter2PhaserSpread", "SPREAD",
-        "Set Filter 2's notch spacing independently around its centre Frequency.");
+        "Set Filter 2's nominal paired-stage spread (0.3-6 octaves); Skew and frequency limits affect actual spacing.");
     filter1PhaserSkewDial = addDial(
         "filter1PhaserSkew", "SKEW",
         "Redistribute Filter 1's stage frequencies toward or away from the centre while retaining paired low and high stages.");
@@ -5155,23 +5207,23 @@ DuskAudioProcessorEditor::DuskAudioProcessorEditor(DuskAudioProcessor& p)
         "filter2PhaserSkew", "SKEW",
         "Skew Filter 2's stage distribution independently to reshape the notch spacing.");
     filter1PhaserDampingDial = addDial(
-        "filter1PhaserDamping", "FB DAMP",
+        "filter1PhaserDamping", "FB DMP",
         "Darken Filter 1's feedback return. Higher values soften bright feedback while leaving the direct all-pass cascade intact.");
     filter2PhaserDampingDial = addDial(
-        "filter2PhaserDamping", "FB DAMP",
+        "filter2PhaserDamping", "FB DMP",
         "Darken Filter 2's Phaser feedback return independently.");
     filter1PhaserStageSaturationDial = addDial(
-        "filter1PhaserStageSaturation", "STAGE SAT",
+        "filter1PhaserStageSaturation", "STG SAT",
         "Drive every Filter 1 all-pass stage strongly. The loop guard removes only excess cumulative gain from the feedback return.");
     filter2PhaserStageSaturationDial = addDial(
-        "filter2PhaserStageSaturation", "STAGE SAT",
+        "filter2PhaserStageSaturation", "STG SAT",
         "Drive every Filter 2 all-pass stage independently. Its strong cumulative output remains available without sustaining feedback squeal.");
     filter1PhaserStereoDial = addDial(
         "filter1PhaserStereo", "STEREO",
-        "Shift Filter 1's left and right Phaser patterns in opposite directions by up to three quarters of an octave.");
+        "Shift Filter 1's left and right Phaser patterns oppositely by up to 9 semitones per channel.");
     filter2PhaserStereoDial = addDial(
         "filter2PhaserStereo", "STEREO",
-        "Set Filter 2's opposite-channel Phaser offset independently; the centre position is mono-aligned.");
+        "Set Filter 2's opposite-channel pitch offset in semitones per channel; zero aligns both.");
     for (auto* dial : { filter1PhaserFeedbackDial,
                         filter2PhaserFeedbackDial,
                         filter1PhaserSkewDial, filter2PhaserSkewDial,
@@ -5229,10 +5281,10 @@ DuskAudioProcessorEditor::DuskAudioProcessorEditor(DuskAudioProcessor& p)
         "filter2ModalInharmonicity", "INHARM",
         "Compress or stretch Filter 2's upper-mode ratios independently.");
     filter1ModalDecayTiltDial = addDial(
-        "filter1ModalDecayTilt", "D TILT",
+        "filter1ModalDecayTilt", "DCY TILT",
         "Tilt Filter 1's decay times toward shorter or longer upper-mode ringing.");
     filter2ModalDecayTiltDial = addDial(
-        "filter2ModalDecayTilt", "D TILT",
+        "filter2ModalDecayTilt", "DCY TILT",
         "Tilt Filter 2's upper-mode decay times independently.");
     filter1ModalDampingDial = addDial(
         "filter1ModalDamping", "DAMP",
@@ -5270,28 +5322,28 @@ DuskAudioProcessorEditor::DuskAudioProcessorEditor(DuskAudioProcessor& p)
     filter1ModalDampingDial->slider.setDoubleClickReturnValue(true, 35.0);
     filter2ModalDampingDial->slider.setDoubleClickReturnValue(true, 35.0);
     filter1SallenKeyQCurveDial = addDial(
-        "filter1SallenKeyQCurve", "Q CURVE",
+        "filter1SallenKeyQCurve", "Q CRV",
         "Reshape how Filter 1 Resonance drives the active Sallen-Key cells. Negative values reserve high Q for the knob's upper range; positive values bring it in earlier.");
     filter2SallenKeyQCurveDial = addDial(
-        "filter2SallenKeyQCurve", "Q CURVE",
+        "filter2SallenKeyQCurve", "Q CRV",
         "Reshape Filter 2's Sallen-Key Resonance response independently.");
     filter1SallenKeyCellGainDial = addDial(
-        "filter1SallenKeyCellGain", "CELL GAIN",
+        "filter1SallenKeyCellGain", "CELL GN",
         "Increase Filter 1's active-cell positive feedback gain, raising available Q and making Resonance more pronounced.");
     filter2SallenKeyCellGainDial = addDial(
-        "filter2SallenKeyCellGain", "CELL GAIN",
+        "filter2SallenKeyCellGain", "CELL GN",
         "Set Filter 2's active-cell gain and maximum Q independently.");
     filter1SallenKeyStageCouplingDial = addDial(
-        "filter1SallenKeyStageCoupling", "STAGE CPL",
+        "filter1SallenKeyStageCoupling", "STG CPL",
         "Distribute Filter 1's resonance from the first Sallen-Key cell into later cells. Higher settings create a denser multi-stage peak.");
     filter2SallenKeyStageCouplingDial = addDial(
-        "filter2SallenKeyStageCoupling", "STAGE CPL",
+        "filter2SallenKeyStageCoupling", "STG CPL",
         "Set how strongly Filter 2's later active cells share its resonance.");
     filter1SallenKeyComponentVariationDial = addDial(
-        "filter1SallenKeyComponentVariation", "COMP VAR",
+        "filter1SallenKeyComponentVariation", "CMP VAR",
         "Spread Filter 1's cell frequencies as if its resistor and capacitor ratios differ. Opposite directions reverse the deterministic spread pattern.");
     filter2SallenKeyComponentVariationDial = addDial(
-        "filter2SallenKeyComponentVariation", "COMP VAR",
+        "filter2SallenKeyComponentVariation", "CMP VAR",
         "Spread Filter 2's component ratios and cell frequencies independently.");
     filter1SallenKeyOpAmpSaturationDial = addDial(
         "filter1SallenKeyOpAmpSaturation", "OP SAT",
@@ -5300,10 +5352,10 @@ DuskAudioProcessorEditor::DuskAudioProcessorEditor(DuskAudioProcessor& p)
         "filter2SallenKeyOpAmpSaturation", "OP SAT",
         "Set Filter 2's per-cell nonlinear saturation independently.");
     filter1SallenKeyHighFrequencyDampingDial = addDial(
-        "filter1SallenKeyHighFrequencyDamping", "HF DAMP",
+        "filter1SallenKeyHighFrequencyDamping", "HF DMP",
         "Reduce upper-cell Q and gently lower later cell frequencies in Filter 1, softening bright resonant buildup.");
     filter2SallenKeyHighFrequencyDampingDial = addDial(
-        "filter2SallenKeyHighFrequencyDamping", "HF DAMP",
+        "filter2SallenKeyHighFrequencyDamping", "HF DMP",
         "Damp Filter 2's later active cells independently.");
     for (auto* dial : { filter1SallenKeyQCurveDial,
                         filter2SallenKeyQCurveDial,
@@ -5322,10 +5374,10 @@ DuskAudioProcessorEditor::DuskAudioProcessorEditor(DuskAudioProcessor& p)
     filter1SallenKeyHighFrequencyDampingDial->slider.setDoubleClickReturnValue(true, 20.0);
     filter2SallenKeyHighFrequencyDampingDial->slider.setDoubleClickReturnValue(true, 20.0);
     filter1DiodeLadderSaturationDial = addDial(
-        "filter1DiodeLadderSaturation", "DIODE SAT",
+        "filter1DiodeLadderSaturation", "DLD SAT",
         "Shape Filter 1 inside every diode-coupled ladder stage, adding progressively stronger compression and diode colour.");
     filter2DiodeLadderSaturationDial = addDial(
-        "filter2DiodeLadderSaturation", "DIODE SAT",
+        "filter2DiodeLadderSaturation", "DLD SAT",
         "Set Filter 2's per-stage diode saturation independently.");
     filter1DiodeLadderFeedbackClipDial = addDial(
         "filter1DiodeLadderFeedbackClip", "FB CLIP",
@@ -5340,22 +5392,22 @@ DuskAudioProcessorEditor::DuskAudioProcessorEditor(DuskAudioProcessor& p)
         "filter2DiodeLadderBias", "BIAS",
         "Set Filter 2's diode asymmetry direction and strength independently.");
     filter1DiodeLadderStageTiltDial = addDial(
-        "filter1DiodeLadderStageTilt", "STG TILT",
+        "filter1DiodeLadderStageTilt", "STG TLT",
         "Spread Filter 1's ladder-stage frequencies around Cutoff; negative and positive settings reverse the internal tilt.");
     filter2DiodeLadderStageTiltDial = addDial(
-        "filter2DiodeLadderStageTilt", "STG TILT",
+        "filter2DiodeLadderStageTilt", "STG TLT",
         "Tilt Filter 2's internal ladder-stage frequencies independently.");
     filter1DiodeLadderResonanceLossDial = addDial(
-        "filter1DiodeLadderResonanceLoss", "RES LOSS",
+        "filter1DiodeLadderResonanceLoss", "RES LS",
         "Reduce Filter 1's available feedback progressively as Resonance rises, changing peak strength and stability.");
     filter2DiodeLadderResonanceLossDial = addDial(
-        "filter2DiodeLadderResonanceLoss", "RES LOSS",
+        "filter2DiodeLadderResonanceLoss", "RES LS",
         "Set Filter 2's resonance-dependent feedback loss independently.");
     filter1DiodeLadderResonanceCompensationDial = addDial(
-        "filter1DiodeLadderResonanceCompensation", "RES COMP",
+        "filter1DiodeLadderResonanceCompensation", "RS CMP",
         "Restore Filter 1 level as Resonance increases without removing the diode ladder's feedback behaviour.");
     filter2DiodeLadderResonanceCompensationDial = addDial(
-        "filter2DiodeLadderResonanceCompensation", "RES COMP",
+        "filter2DiodeLadderResonanceCompensation", "RS CMP",
         "Set Filter 2's resonance-linked level compensation independently.");
     for (auto* dial : { filter1DiodeLadderBiasDial,
                         filter2DiodeLadderBiasDial,
@@ -5374,10 +5426,10 @@ DuskAudioProcessorEditor::DuskAudioProcessorEditor(DuskAudioProcessor& p)
     filter1DiodeLadderResonanceCompensationDial->slider.setDoubleClickReturnValue(true, 50.0);
     filter2DiodeLadderResonanceCompensationDial->slider.setDoubleClickReturnValue(true, 50.0);
     filter1SteinerDiodeDriveDial = addDial(
-        "filter1SteinerDiodeDrive", "DIODE DRV",
+        "filter1SteinerDiodeDrive", "DIO DRV",
         "Drive Filter 1's Steiner-Parker diode multimode core from clean to strongly compressed and coloured.");
     filter2SteinerDiodeDriveDial = addDial(
-        "filter2SteinerDiodeDrive", "DIODE DRV",
+        "filter2SteinerDiodeDrive", "DIO DRV",
         "Set Filter 2's Steiner-Parker diode drive independently.");
     filter1SteinerFeedbackClipDial = addDial(
         "filter1SteinerFeedbackClip", "FB CLIP",
@@ -5392,22 +5444,22 @@ DuskAudioProcessorEditor::DuskAudioProcessorEditor(DuskAudioProcessor& p)
         "filter2SteinerBias", "BIAS",
         "Set Filter 2's Steiner-Parker diode asymmetry independently.");
     filter1SteinerPoleSpreadDial = addDial(
-        "filter1SteinerPoleSpread", "POLE SPRD",
+        "filter1SteinerPoleSpread", "POLES",
         "Spread Filter 1's cascaded Steiner-Parker cell frequencies around Cutoff; opposite directions reverse the pattern.");
     filter2SteinerPoleSpreadDial = addDial(
-        "filter2SteinerPoleSpread", "POLE SPRD",
+        "filter2SteinerPoleSpread", "POLES",
         "Spread Filter 2's Steiner-Parker cell frequencies independently.");
     filter1SteinerResonanceCurveDial = addDial(
-        "filter1SteinerResonanceCurve", "RES CURVE",
+        "filter1SteinerResonanceCurve", "RS CRV",
         "Reshape Filter 1 Resonance so high-Q behaviour arrives later or earlier across the knob range.");
     filter2SteinerResonanceCurveDial = addDial(
-        "filter2SteinerResonanceCurve", "RES CURVE",
+        "filter2SteinerResonanceCurve", "RS CRV",
         "Reshape Filter 2's Steiner-Parker Resonance response independently.");
     filter1SteinerResonanceCompensationDial = addDial(
-        "filter1SteinerResonanceCompensation", "RES COMP",
+        "filter1SteinerResonanceCompensation", "RS CMP",
         "Restore Filter 1 level progressively as Steiner-Parker Resonance increases.");
     filter2SteinerResonanceCompensationDial = addDial(
-        "filter2SteinerResonanceCompensation", "RES COMP",
+        "filter2SteinerResonanceCompensation", "RS CMP",
         "Set Filter 2's Steiner-Parker resonance compensation independently.");
     for (auto* dial : { filter1SteinerBiasDial, filter2SteinerBiasDial,
                         filter1SteinerPoleSpreadDial,
@@ -5426,33 +5478,33 @@ DuskAudioProcessorEditor::DuskAudioProcessorEditor(DuskAudioProcessor& p)
     filter2SteinerResonanceCompensationDial->slider.setDoubleClickReturnValue(true, 50.0);
     filter1VactrolRiseDial = addDial(
         "filter1VactrolRise", "RISE",
-        "Set how quickly Filter 1's virtual vactrol opens when Cutoff rises, from near-instant to a soft optical swell.");
+        "Set Filter 1's optical opening time constant (0.5-80 ms) when Cutoff rises.");
     filter2VactrolRiseDial = addDial(
         "filter2VactrolRise", "RISE",
-        "Set Filter 2's vactrol opening time independently.");
+        "Set Filter 2's optical opening time constant (0.5-80 ms).");
     filter1VactrolFallDial = addDial(
         "filter1VactrolFall", "FALL",
-        "Set how slowly Filter 1's virtual vactrol closes when Cutoff falls, from tight plucks to long organic tails.");
+        "Set Filter 1's base optical closing time constant (5 ms-1.5 s); Memory and signal energy extend it.");
     filter2VactrolFallDial = addDial(
         "filter2VactrolFall", "FALL",
-        "Set Filter 2's vactrol closing time independently.");
+        "Set Filter 2's base optical closing time constant (5 ms-1.5 s); Memory and signal energy extend it.");
     filter1VactrolMemoryDial = addDial(
-        "filter1VactrolMemory", "MEMORY",
+        "filter1VactrolMemory", "MEM",
         "Lengthen Filter 1's closing response according to recent signal energy, recreating optocoupler memory.");
     filter2VactrolMemoryDial = addDial(
-        "filter2VactrolMemory", "MEMORY",
+        "filter2VactrolMemory", "MEM",
         "Set Filter 2's signal-dependent optical memory independently.");
     filter1VactrolLevelCouplingDial = addDial(
-        "filter1VactrolLevelCoupling", "LPG LEVEL",
+        "filter1VactrolLevelCoupling", "LEVEL",
         "Couple Filter 1 level to Cutoff so closing the filter also reduces amplitude like a low-pass gate.");
     filter2VactrolLevelCouplingDial = addDial(
-        "filter2VactrolLevelCoupling", "LPG LEVEL",
+        "filter2VactrolLevelCoupling", "LEVEL",
         "Set Filter 2's low-pass-gate level coupling independently.");
     filter1VactrolWarmthDial = addDial(
-        "filter1VactrolWarmth", "WARMTH",
+        "filter1VactrolWarmth", "WARM",
         "Add smooth bounded optical-circuit colour to Filter 1 after its cascaded filter cells.");
     filter2VactrolWarmthDial = addDial(
-        "filter2VactrolWarmth", "WARMTH",
+        "filter2VactrolWarmth", "WARM",
         "Set Filter 2's vactrol warmth independently.");
     filter1VactrolBleedDial = addDial(
         "filter1VactrolBleed", "BLEED",
@@ -5473,10 +5525,10 @@ DuskAudioProcessorEditor::DuskAudioProcessorEditor(DuskAudioProcessor& p)
     filter1VactrolBleedDial->slider.setDoubleClickReturnValue(true, 8.0);
     filter2VactrolBleedDial->slider.setDoubleClickReturnValue(true, 8.0);
     filter1Korg35ChipDriveDial = addDial(
-        "filter1Korg35ChipDrive", "CHIP DRV",
+        "filter1Korg35ChipDrive", "CHIP DR",
         "Drive Filter 1's Korg-35-style nonlinear two-pole cells from clean to compressed and aggressive.");
     filter2Korg35ChipDriveDial = addDial(
-        "filter2Korg35ChipDrive", "CHIP DRV",
+        "filter2Korg35ChipDrive", "CHIP DR",
         "Set Filter 2's Korg-35 cell drive independently.");
     filter1Korg35FeedbackClipDial = addDial(
         "filter1Korg35FeedbackClip", "FB CLIP",
@@ -5491,22 +5543,22 @@ DuskAudioProcessorEditor::DuskAudioProcessorEditor(DuskAudioProcessor& p)
         "filter2Korg35Bias", "BIAS",
         "Set Filter 2's Korg-35 nonlinear bias independently.");
     filter1Korg35FeedbackToneDial = addDial(
-        "filter1Korg35FeedbackTone", "FB TONE",
-        "Remove progressively more low frequency from Filter 1's feedback return, making Resonance thinner and more cutting.");
+        "filter1Korg35FeedbackTone", "FB TN",
+        "Set Filter 1's feedback high-pass cutoff (20 Hz-2 kHz) for thinner, more cutting resonance.");
     filter2Korg35FeedbackToneDial = addDial(
-        "filter2Korg35FeedbackTone", "FB TONE",
-        "Set Filter 2's resonance feedback tone independently.");
+        "filter2Korg35FeedbackTone", "FB TN",
+        "Set Filter 2's feedback high-pass cutoff (20 Hz-2 kHz).");
     filter1Korg35BassLossDial = addDial(
-        "filter1Korg35BassLoss", "BASS LOSS",
+        "filter1Korg35BassLoss", "BS LOSS",
         "Increase Filter 1's characteristic resonance-linked low-frequency loss without changing the feedback amount.");
     filter2Korg35BassLossDial = addDial(
-        "filter2Korg35BassLoss", "BASS LOSS",
+        "filter2Korg35BassLoss", "BS LOSS",
         "Set Filter 2's resonance-linked bass loss independently.");
     filter1Korg35ResonanceCompensationDial = addDial(
-        "filter1Korg35ResonanceCompensation", "RES COMP",
+        "filter1Korg35ResonanceCompensation", "RS CMP",
         "Restore Filter 1 level progressively as Korg-35 Resonance increases.");
     filter2Korg35ResonanceCompensationDial = addDial(
-        "filter2Korg35ResonanceCompensation", "RES COMP",
+        "filter2Korg35ResonanceCompensation", "RS CMP",
         "Set Filter 2's Korg-35 resonance compensation independently.");
     filter1Korg35ChipDriveDial->slider.setDoubleClickReturnValue(true, 35.0);
     filter2Korg35ChipDriveDial->slider.setDoubleClickReturnValue(true, 35.0);
@@ -5548,27 +5600,27 @@ DuskAudioProcessorEditor::DuskAudioProcessorEditor(DuskAudioProcessor& p)
         "Set Filter 2's active Spectral Bank count independently.");
     filter1SpectralWidthDial = addDial(
         "filter1SpectralWidth", "WIDTH",
-        "Change Filter 1 bands from broad overlapping regions to narrow spectral peaks.");
+        "Set Filter 1's band Q (0.55-10); higher Q makes narrower spectral peaks.");
     filter2SpectralWidthDial = addDial(
         "filter2SpectralWidth", "WIDTH",
-        "Set Filter 2's analysis-band width independently.");
+        "Set Filter 2's band Q (0.55-10); higher Q makes narrower spectral peaks.");
     filter1SpectralPatternDial = addDial(
-        "filter1SpectralPattern", "PATTERN",
-        "Change how many emphasis waves repeat across Filter 1's active frequency bank.");
+        "filter1SpectralPattern", "PTRN",
+        "Set the nominal number of emphasis cycles across Filter 1's full frequency bank (0.5-4).");
     filter2SpectralPatternDial = addDial(
-        "filter2SpectralPattern", "PATTERN",
-        "Set Filter 2's spectral emphasis pattern independently.");
+        "filter2SpectralPattern", "PTRN",
+        "Set the nominal emphasis cycles across Filter 2's full frequency bank (0.5-4).");
     filter1SpectralShiftDial = addDial(
         "filter1SpectralShift", "SHIFT",
-        "Rotate Filter 1's emphasis pattern in either direction without moving the band frequencies.");
+        "Rotate Filter 1's emphasis pattern by up to 180 degrees without moving band frequencies.");
     filter2SpectralShiftDial = addDial(
         "filter2SpectralShift", "SHIFT",
-        "Rotate Filter 2's spectral pattern independently.");
+        "Rotate Filter 2's emphasis pattern by up to 180 degrees without moving band frequencies.");
     filter1SpectralContrastDial = addDial(
-        "filter1SpectralContrast", "CONTRAST",
+        "filter1SpectralContrast", "CONTRST",
         "Increase the difference between Filter 1's emphasised and restrained spectral bands.");
     filter2SpectralContrastDial = addDial(
-        "filter2SpectralContrast", "CONTRAST",
+        "filter2SpectralContrast", "CONTRST",
         "Set Filter 2's spectral-pattern contrast independently.");
     filter1SpectralTiltDial = addDial(
         "filter1SpectralTilt", "TILT",
@@ -5691,8 +5743,19 @@ DuskAudioProcessorEditor::DuskAudioProcessorEditor(DuskAudioProcessor& p)
            filter1SpectralShiftDial, filter2SpectralShiftDial,
            filter1SpectralContrastDial, filter2SpectralContrastDial,
            filter1SpectralTiltDial, filter2SpectralTiltDial })
+    {
         designerDial->label.setFont(juce::Font(juce::FontOptions(
-            9.0f, juce::Font::bold)));
+            10.5f, juce::Font::bold)));
+        designerDial->label.setMinimumHorizontalScale(1.0f);
+        designerDial->label.fixedCaptionWidth = true;
+        if (auto* parameter = processor.parameters.getParameter(
+                designerDial->parameterId))
+            designerDial->fullHelpTitle = parameter->getName(128);
+        const auto help = contextHelpText(designerDial->getHelpTitle(),
+                                          designerDial->help);
+        designerDial->label.setTooltip(help);
+        designerDial->slider.setTooltip(help);
+    }
     filter1SlopeDial = addDial(
         "filter1Slope", "SLOPE",
         "Continuously adjust Filter 1 from 6 to 48 dB/octave using the selected architecture's own pole and stage structure.");
@@ -5717,6 +5780,14 @@ DuskAudioProcessorEditor::DuskAudioProcessorEditor(DuskAudioProcessor& p)
         "Blend between the dry signal and Dusk's routed dual-filter effect path.");
     mixDial->slider.setCentreDetent(50.0, 2.0);
     mixDial->slider.setDoubleClickReturnValue(true, 50.0);
+    mixDial->slider.textFromValueFunction = [](double value)
+    {
+        const double signedValue = 2.0 * value - 100.0;
+        return juce::String(signedValue, 1) + "%";
+    };
+    mixDial->slider.valueFromTextFunction = [](const juce::String& text)
+    { return juce::jlimit(0.0, 100.0, 50.0 + 0.5 * static_cast<double>(text.getFloatValue())); };
+    mixDial->slider.updateText();
     outputDial = addDial(
         "output", "OUT",
         "Adjust the final output level. The 0 dB position has a tactile detent.");
@@ -5737,6 +5808,7 @@ DuskAudioProcessorEditor::DuskAudioProcessorEditor(DuskAudioProcessor& p)
     };
     themeDial->slider.setTextBoxStyle(
         juce::Slider::NoTextBox, false, 0, 0);
+    themeDial->slider.getProperties().set("afterglowTopBarKnob", true);
     themeDial->slider.onValueChange = [this]
     {
         information.setText(
@@ -5792,8 +5864,17 @@ DuskAudioProcessorEditor::DuskAudioProcessorEditor(DuskAudioProcessor& p)
     browserMixDial->label.setTooltip("Browser copy of the main Mix control");
     browserMixDial->slider.setTextBoxStyle(
         juce::Slider::NoTextBox, false, 0, 0);
+    browserMixDial->slider.getProperties().set("afterglowTopBarKnob", true);
     browserMixDial->slider.setCentreDetent(50.0, 2.0);
     browserMixDial->slider.setDoubleClickReturnValue(true, 50.0);
+    browserMixDial->slider.textFromValueFunction = [](double value)
+    {
+        const double signedValue = 2.0 * value - 100.0;
+        return juce::String(signedValue, 1) + "%";
+    };
+    browserMixDial->slider.valueFromTextFunction = [](const juce::String& text)
+    { return juce::jlimit(0.0, 100.0, 50.0 + 0.5 * static_cast<double>(text.getFloatValue())); };
+    browserMixDial->slider.updateText();
     browserMixDial->slider.setTooltip(
         "Adjust Mix while the preset browser is open");
     browserMixDial->slider.setVisible(false);
@@ -6284,6 +6365,7 @@ DuskAudioProcessorEditor::DuskAudioProcessorEditor(DuskAudioProcessor& p)
     bypassButton.setName("Power");
     bypassButton.setTooltip("Switch Dusk processing on or off");
     bypassButton.getProperties().set("ledOnly", true);
+    bypassButton.getProperties().set("ledDiameter", 24.0f);
     bypassButton.getProperties().set(
         "activeColour", powerLedColour.toString());
     bypassButton.getProperties().set("midiLearnId", "bypass");
@@ -6447,7 +6529,7 @@ DuskAudioProcessorEditor::DuskAudioProcessorEditor(DuskAudioProcessor& p)
     content.addAndMakeVisible(randomButton);
 
     information.setText(
-        "DUSK 1.32.2 | Gate Mode radio alignment.",
+        "DUSK 1.33.4 | Designer heading abbreviations.",
         juce::dontSendNotification);
     information.setColour(juce::Label::textColourId,
                           juce::Colours::lightgrey);
@@ -6495,6 +6577,19 @@ DuskAudioProcessorEditor::DuskAudioProcessorEditor(DuskAudioProcessor& p)
         setSequencerOpen(sequencerButton.getToggleState());
     };
     content.addAndMakeVisible(sequencerButton);
+    sequencerButton.getProperties().set("hasSequencerPower", true);
+    sequencerPowerButton.setName("Sequencer On");
+    sequencerPowerButton.setTooltip("Enable or disable sequencer modulation");
+    sequencerPowerButton.setClickingTogglesState(true);
+    sequencerPowerButton.getProperties().set("midiLearnId", "sequencerEnabled");
+    sequencerPowerButton.getProperties().set("statusLedOnly", true);
+    sequencerPowerButton.getProperties().set("ledDiameter", 8.0f);
+    sequencerPowerButton.getProperties().set("activeColour", powerLedColour.toString());
+    sequencerButton.addAndMakeVisible(sequencerPowerButton);
+    sequencerPowerAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
+        processor.parameters, "sequencerEnabled", sequencerPowerButton);
+
+
 
     midiLearnOverlay = std::make_unique<MidiLearnOverlay>(*this);
     content.addChildComponent(*midiLearnOverlay);
@@ -6597,7 +6692,7 @@ void DuskAudioProcessorEditor::mouseEnter(const juce::MouseEvent& event)
             || isWithin(event.eventComponent, dial->label))
         {
             information.setText(
-                contextHelpText(dial->label.getText(), dial->help),
+                contextHelpText(dial->getHelpTitle(), dial->help),
                 juce::dontSendNotification);
             return;
         }
@@ -6703,7 +6798,7 @@ DuskAudioProcessorEditor::Dial* DuskAudioProcessorEditor::addDial(
     pointer->slider.onValueChange = [this, pointer]
     {
         information.setText(
-            contextHelpText(pointer->label.getText(), pointer->help),
+            contextHelpText(pointer->getHelpTitle(), pointer->help),
             juce::dontSendNotification);
         int filterIndex = 0;
         if (! applyingFilterModel
@@ -6723,7 +6818,7 @@ bool DuskAudioProcessorEditor::restoreDialFromSavedState(Dial& dial)
         return false;
     dial.slider.setValue(*saved, juce::sendNotificationSync);
     information.setText(
-        "RESTORED: " + dial.label.getText() + " = "
+        "RESTORED: " + dial.getHelpTitle() + " = "
             + dial.slider.getTextFromValue(dial.slider.getValue())
             + "\nReturned to the value stored in the current saved state.",
         juce::dontSendNotification);
@@ -7946,6 +8041,7 @@ void DuskAudioProcessorEditor::setMidiLearnOpen(bool shouldOpen)
     {
         midiLearnOverlay->setBounds(content.getLocalBounds());
         midiLearnOverlay->toFront(false);
+        midiLearnButton.toFront(false);
         midiLearnOverlay->refresh();
         information.setText(
             "MIDI LEARN | Click a highlighted control, then move a MIDI CC controller. Right-click to clear.",
@@ -10221,8 +10317,8 @@ void DuskAudioProcessorEditor::resized()
         dial->slider.setBounds(knobX, labelY + 13, knobWidth, 57);
     };
     // Four equal Designer cells fit two complete rows around the permanent
-    // graph. Their slightly smaller font is uniform rather than condensed,
-    // leaving natural room for both the caption and draggable "::" marker.
+    // graph. Abbreviated 10.5 px captions retain their natural width,
+    // leaving room for the draggable "::" marker.
     constexpr int designerKnobWidth = 52;
     constexpr int designerKnobHeight = 49;
     constexpr int designerLabelWidth = 75;
@@ -10432,16 +10528,16 @@ void DuskAudioProcessorEditor::resized()
     placeDial(outputDial, 845, 154);
 
     logoMenuButton.setBounds(renderedLogoBounds().toNearestInt());
-    versionLabel.setBounds(designWidth - 57, 2, 50, 12);
+    versionLabel.setBounds(designWidth - 54, 2, 54, 12);
     filterViewButton.setBounds(318, 9, 114, 18);
     designerViewButton.setBounds(318, 25, 114, 18);
     viewSwitcherButton.setBounds(317, 8, 118, 36);
     routingLabel.setBounds(479, 2, 110, 12);
     routingBox.setBounds(479, 16, 110, 26);
-    currentPresetLabel.setBounds(614, 13, 94, 26);
-    previousPresetButton.setBounds(708, 13, 21, 26);
-    nextPresetButton.setBounds(729, 13, 21, 26);
-    presetBrowserButton.setBounds(756, 13, 26, 26);
+    currentPresetLabel.setBounds(627, 13, 96, 26);
+    previousPresetButton.setBounds(723, 13, 21, 26);
+    nextPresetButton.setBounds(744, 13, 21, 26);
+    presetBrowserButton.setBounds(771, 13, 26, 26);
     componentThemeButton.setBounds(
         presetBrowserButton.getRight() + 6,
         presetBrowserButton.getY(),
@@ -10449,16 +10545,16 @@ void DuskAudioProcessorEditor::resized()
         presetBrowserButton.getHeight());
     if (themeDial != nullptr)
     {
-        themeDial->label.setBounds(designWidth - 118, 2, 58, 12);
-        themeDial->slider.setBounds(designWidth - 104, 16, 30, 30);
+        themeDial->label.setBounds(designWidth - 103, 2, 58, 12);
+        themeDial->slider.setBounds(designWidth - 88, 16, 30, 30);
     }
     if (browserMixDial != nullptr)
     {
-        browserMixDial->label.setBounds(designWidth - 118, 2, 58, 12);
-        browserMixDial->slider.setBounds(designWidth - 104, 16, 30, 30);
+        browserMixDial->label.setBounds(designWidth - 103, 2, 58, 12);
+        browserMixDial->slider.setBounds(designWidth - 88, 16, 30, 30);
     }
     mixLockButton.setBounds(891, 66, 14, 14);
-    bypassButton.setBounds(designWidth - 47, 16, 30, 30);
+    bypassButton.setBounds(designWidth - 44, 14, 34, 34);
 
     filter1PowerButton.setBounds(19, 63, 24, 24);
     filter2PowerButton.setBounds(536, 63, 24, 24);
@@ -10552,19 +10648,20 @@ void DuskAudioProcessorEditor::resized()
     filter2ModelMenuButton.setBounds(806, 64, 22, 20);
 
     presetFolderLabel.setBounds(28, 66, 252, 14);
-    presetListLabel.setBounds(298, 66, 560, 14);
+    presetListLabel.setBounds(298, 66, 544, 14);
     presetFolderTree.setBounds(26, 82, 256, 168);
-    presetList.setBounds(296, 82, 564, 168);
+    presetList.setBounds(296, 82, 548, 168);
     presetSaveButton.setBounds(870, 85, 26, 26);
     presetSaveAsButton.setBounds(870, 130, 26, 26);
     presetOpenFolderButton.setBounds(870, 175, 26, 26);
 
-    information.setBounds(25, 234, 767, 32);
-    midiLearnButton.setBounds(800, 236, 26, 26);
-    randomButton.setBounds(836, 236, 26, 26);
-    sequencerButton.setBounds(presetBrowserOpen ? 865 : 872,
+    information.setBounds(25, 234, 757, 32);
+    midiLearnButton.setBounds(790, 236, 26, 26);
+    randomButton.setBounds(826, 236, 26, 26);
+    sequencerButton.setBounds(presetBrowserOpen ? 855 : 862,
                               presetBrowserOpen ? 220 : 236,
-                              36, 26);
+                              46, 26);
+    sequencerPowerButton.setBounds(2, 3, 16, 20);
     if (sequencerPanel != nullptr)
         sequencerPanel->setBounds(
             8, collapsedDesignHeight, designWidth - 16,

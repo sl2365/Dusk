@@ -173,48 +173,50 @@ Bands fades filters in from the centre outward instead of switching them abruptl
 
 Designer controls edit the character of the selected Architecture. Clean SVF, Ladder, Diode Ladder, Steiner-Parker, Vactrol/LPG, Korg-35/MS-20, OTA and Sallen-Key keep the standard Type, Cutoff and Resonance controls on FILTER, plus Slope or Gain according to Type. Comb provides Mode, Frequency, Feedback and Damping; Formant provides Vowel, Shift and Focus; Phaser provides Frequency, Feedback and Depth; Modal Resonator provides Frequency, Decay and Body; Spectral Bank provides Frequency, Span and Depth. Drive remains available for every Architecture.
 
+Designer headings use compact abbreviations; hovering over either the heading or knob shows the full parameter name and description in the information strip. Designer controls with meaningful physical units show those units rather than an arbitrary percentage: Formant Spread in semitones per outer band, Phaser Spread in nominal octaves and Stereo in semitones per channel, Vactrol Rise (0.5–80 ms) and base Fall (5 ms–1.5 s before Memory), Korg-35 Feedback Tone (20 Hz–2 kHz), and Spectral Bank Width (Q 0.55–10), Pattern (0.5–4 nominal cycles across the full bank) and Shift (−180° to 180°). Other controls retain their existing units or percentage scales where the setting represents an amount or morph.
+
 ### Clean SVF Designer
 
 | Control | Function |
 |---|---|
-| Res Shape | Changes how quickly the Resonance control builds from restrained to aggressive |
-| Res Limit | Limits the maximum effective resonance |
-| Bass Loss | Adds resonance-linked low-frequency thinning |
-| Core Sat | Saturates the completed filter core; 0% is transparent |
-| Sat Asym | Biases Core Sat toward one polarity for even-harmonic character; it requires Core Sat |
-| Pole Spread | Separates applicable cascaded stages; it is inactive at 12 dB/octave and below |
-| Feedback | Returns the completed filter output through a bounded one-sample loop |
-| FB Limit | Sets how tightly the Designer Feedback return is constrained; it requires Feedback |
+| RS SHP | Changes how quickly the Resonance control builds from restrained to aggressive |
+| RS LMT | Limits the maximum effective resonance |
+| BS LOSS | Adds resonance-linked low-frequency thinning |
+| CR SAT | Saturates the completed filter core; 0% is transparent |
+| ASYM | Biases Core Sat toward one polarity for even-harmonic character; it requires Core Sat |
+| POLES | Separates applicable cascaded stages; it is inactive at 12 dB/octave and below |
+| FDBK | Returns the completed filter output through a bounded one-sample loop |
+| FB LMT | Sets how tightly the Designer Feedback return is constrained; it requires Feedback |
 
 ### Ladder Designer
 
 | Control | Function |
 |---|---|
-| Stage Sat | Changes the nonlinearity inside every active Ladder stage |
+| STG SAT | Changes the nonlinearity inside every active Ladder stage |
 | FB Sat | Saturates the Ladder resonance return inside its delay-free solve |
-| Res Comp | Restores level as Resonance rises |
+| RS CMP | Restores level as Resonance rises |
 
 ### Diode Ladder Designer
 
 | Control | Function |
 |---|---|
-| Diode Sat | Adds nonlinear diode compression inside every ladder stage |
-| FB Clip | Clips and colours the resonance feedback path independently from stage saturation |
+| DLD SAT | Adds nonlinear diode compression inside every ladder stage |
+| FB CLIP | Clips and colours the resonance feedback path independently from stage saturation |
 | Bias | Changes the positive and negative diode thresholds in opposite directions; 0% is symmetrical |
-| Stg Tilt | Spreads the stage frequencies around Cutoff; opposite settings reverse the internal tilt |
-| Res Loss | Reduces available feedback progressively as Resonance rises |
-| Res Comp | Restores level as Resonance rises |
+| STG TLT | Spreads the stage frequencies around Cutoff; opposite settings reverse the internal tilt |
+| RES LS | Reduces available feedback progressively as Resonance rises |
+| RS CMP | Restores level as Resonance rises |
 
 ### Steiner-Parker Designer
 
 | Control | Function |
 |---|---|
-| Diode Drv | Drives and colours every Steiner-Parker cell |
-| FB Clip | Clips the local resonance returns for sharper nonlinear peaks |
+| DIO DRV | Drives and colours every Steiner-Parker cell |
+| FB CLIP | Clips the local resonance returns for sharper nonlinear peaks |
 | Bias | Changes the positive and negative diode thresholds in opposite directions |
-| Pole Sprd | Spreads the cascaded cell frequencies around Cutoff |
-| Res Curve | Reshapes how quickly the Resonance knob reaches high-Q behaviour |
-| Res Comp | Restores level progressively as Resonance rises |
+| POLES | Spreads the cascaded cell frequencies around Cutoff |
+| RS CRV | Reshapes how quickly the Resonance knob reaches high-Q behaviour |
+| RS CMP | Restores level progressively as Resonance rises |
 
 ### Vactrol/LPG Designer
 
@@ -222,50 +224,50 @@ Designer controls edit the character of the selected Architecture. Clean SVF, La
 |---|---|
 | Rise | Sets the virtual vactrol opening time from near-instant to a soft optical swell |
 | Fall | Sets the closing time from tight plucks to long organic tails |
-| Memory | Lengthens closing according to recent signal energy |
-| LPG Level | Couples Cutoff to amplitude so the filter also behaves as a low-pass gate |
-| Warmth | Adds smooth bounded optical-circuit saturation |
+| MEM | Lengthens closing according to recent signal energy |
+| LEVEL | Couples Cutoff to amplitude so the filter also behaves as a low-pass gate |
+| WARM | Adds smooth bounded optical-circuit saturation |
 | Bleed | Sets the residual signal level when the low-pass gate is closed |
 
 ### Korg-35/MS-20 Designer
 
 | Control | Function |
 |---|---|
-| Chip Drv | Drives every nonlinear two-pole cell from clean to strongly compressed |
-| FB Clip | Clips and hardens the resonance feedback return independently from Chip Drive |
+| CHIP DR | Drives every nonlinear two-pole cell from clean to strongly compressed |
+| FB CLIP | Clips and hardens the resonance feedback return independently from Chip Drive |
 | Bias | Shifts the nonlinear drive and feedback curves toward either polarity |
-| FB Tone | Removes progressively more low frequency from the feedback return for thinner, more cutting resonance |
-| Bass Loss | Sets the amount of resonance-linked low-frequency thinning |
-| Res Comp | Restores output level progressively as Resonance rises |
+| FB TN | Removes progressively more low frequency from the feedback return for thinner, more cutting resonance |
+| BS LOSS | Sets the amount of resonance-linked low-frequency thinning |
+| RS CMP | Restores output level progressively as Resonance rises |
 
 ### OTA Designer
 
 | Control | Function |
 |---|---|
-| Cell Drive | Changes the nonlinearity inside every active OTA cell |
-| FB Damp | Low-pass damps and restrains the OTA resonance return |
-| Res Comp | Restores level as Resonance rises |
+| CELL DR | Changes the nonlinearity inside every active OTA cell |
+| FB DMP | Low-pass damps and restrains the OTA resonance return |
+| RS CMP | Restores level as Resonance rises |
 
 ### Comb Designer
 
 | Control | Function |
 |---|---|
-| Fine Tune | Offsets the Comb frequency by plus or minus 100 cents |
-| Polarity | Moves continuously between negative and positive delayed polarity; 0% removes the delayed branch |
+| FINE | Offsets the Comb frequency by plus or minus 100 cents |
+| POLAR | Moves continuously between negative and positive delayed polarity; 0% removes the delayed branch |
 | Stereo | Detunes the left and right delay frequencies in opposite directions by up to 100 cents |
-| Dispersion | Adds all-pass phase dispersion inside the delayed branch |
-| Loop Sat | Saturates and compresses the delayed branch at higher levels |
-| FB Limit | Sets the high-level ceiling used to restrain ringing |
+| DISP | Adds all-pass phase dispersion inside the delayed branch |
+| LP SAT | Saturates and compresses the delayed branch at higher levels |
+| FB LMT | Sets the high-level ceiling used to restrain ringing |
 
 ### Formant Designer
 
 | Control | Function |
 |---|---|
-| F1 Level | Sets the lowest vocal resonance from silent to twice its natural level |
-| F2 Level | Sets the middle resonance that carries much of the vowel identity |
-| F3 Level | Sets the highest resonance controlling presence and articulation |
+| F1 LVL | Sets the lowest vocal resonance from silent to twice its natural level |
+| F2 LVL | Sets the middle resonance that carries much of the vowel identity |
+| F3 LVL | Sets the highest resonance controlling presence and articulation |
 | Width | Scales all three vowel bandwidths from 50% to 200% |
-| Spread | Compresses or expands the outer formants around the middle band by up to half an octave |
+| SPREAD | Compresses or expands the outer formants around the middle band by up to half an octave |
 | Tilt | Rebalances the formants continuously from low and throaty to high and bright |
 
 ### Phaser Designer
@@ -273,10 +275,10 @@ Designer controls edit the character of the selected Architecture. Clean SVF, La
 | Control | Function |
 |---|---|
 | Stages | Continuously blends from 2 to 12 active all-pass stages; more stages create more notches |
-| Spread | Expands the paired stage frequencies from a tight cluster to a broad six-octave pattern |
+| SPREAD | Expands the paired stage frequencies from a tight cluster to a broad six-octave pattern |
 | Skew | Redistributes the stage frequencies around the centre without moving Frequency |
-| FB Damp | Low-pass damps the Phaser feedback return |
-| Stage Sat | Strongly saturates every all-pass stage, producing cumulative colour and level interaction as Stages increases; the protected feedback return prevents runaway resonance |
+| FB DMP | Low-pass damps the Phaser feedback return |
+| STG SAT | Strongly saturates every all-pass stage, producing cumulative colour and level interaction as Stages increases; the protected feedback return prevents runaway resonance |
 | Stereo | Moves the left and right stage patterns in opposite directions by up to three quarters of an octave |
 
 ### Modal Resonator Designer
@@ -285,8 +287,8 @@ Designer controls edit the character of the selected Architecture. Clean SVF, La
 |---|---|
 | Modes | Continuously fades from one to eight active resonant modes |
 | Ratio | Morphs the mode spacing from harmonic to irregular metallic ratios |
-| Inharm | Compresses or stretches upper-mode ratios while retaining the fundamental |
-| D Tilt | Tilts the upper modes toward shorter or longer decay times |
+| INHARM | Compresses or stretches upper-mode ratios while retaining the fundamental |
+| DCY TILT | Tilts the upper modes toward shorter or longer decay times |
 | Damp | Progressively shortens high-mode ringing without shortening the fundamental |
 | Excite | Tilts the modal energy from darker lower modes to brighter upper modes |
 
@@ -294,12 +296,12 @@ Designer controls edit the character of the selected Architecture. Clean SVF, La
 
 | Control | Function |
 |---|---|
-| Q Curve | Reshapes how the Resonance knob builds active-cell Q |
-| Cell Gain | Raises the active-cell positive-feedback character and available Q |
-| Stage Cpl | Distributes resonance from the first cell into the later cells |
-| Comp Var | Spreads the cell frequencies in either direction to model component-ratio variation |
+| Q CRV | Reshapes how the Resonance knob builds active-cell Q |
+| CELL GN | Raises the active-cell positive-feedback character and available Q |
+| STG CPL | Distributes resonance from the first cell into the later cells |
+| CMP VAR | Spreads the cell frequencies in either direction to model component-ratio variation |
 | Op Sat | Adds bounded op-amp-style saturation after every active cell |
-| HF Damp | Reduces later-cell Q and gently lowers their frequency to soften bright buildup |
+| HF DMP | Reduces later-cell Q and gently lowers their frequency to soften bright buildup |
 
 ### Spectral Bank Designer
 
@@ -307,9 +309,9 @@ Designer controls edit the character of the selected Architecture. Clean SVF, La
 |---|---|
 | Bands | Continuously fades from two to eight active analysis bands, adding them from the centre outward |
 | Width | Changes every band's Q from broad overlapping colour to narrow spectral peaks |
-| Pattern | Sets how many weighting peaks and troughs repeat across the active bands |
+| PTRN | Sets how many weighting peaks and troughs repeat across the active bands |
 | Shift | Rotates the spectral pattern across the bank without moving the band frequencies |
-| Contrast | Changes the weighting from an even bank to strongly separated peaks and troughs |
+| CONTRST | Changes the weighting from an even bank to strongly separated peaks and troughs |
 | Tilt | Rebalances the bank continuously from darker low bands to brighter high bands |
 
 ## Filter Models
@@ -360,17 +362,17 @@ The external Pre/Post path and each Architecture's Internal path use separate st
 
 ## Sequencer
 
-Press `SEQ` to show or hide the 32-step parameter sequencer.
+Press the text on `SEQ` to show or hide the 32-step parameter sequencer. Click its green LED to enable or disable modulation without opening the sequencer; it mirrors the panel ON LED. HOST SYNC uses an orange LED.
 
 ### Creating a pattern
 
-- Click or drag vertically across the step grid to set values.
+- Click or drag vertically across the step grid to set values, or scroll over a step to adjust it. The information strip retains the original help and shows the hovered or edited step number and value. Hold Shift before dragging or scrolling for one-fifth normal adjustment; Shift-drag edits one step relative to its current value.
 - Use WAVEFORM to replace the grid with a generated shape, or USER to recall a saved `.duskseq` pattern.
 - Set Start and End to restrict the active range; enable the link button to move that range without changing its length.
-- Use Loop, Bounce, Reverse, Played or Random direction.
+- Choose Bounce, Loop, Once, Played, Random or Reverse. ONCE starts at the selected Start step on each MIDI note-on, plays to End once, then stops modulation and opens Gate until another note-on. HOST SYNC uses the host tempo in ONCE without locking its position to the host timeline.
 - Enable Host Sync for tempo-locked rates, or disable it for the free/played behaviour.
 - Attack and Release smooth rising and falling changes.
-- Depth expands or contracts the complete pattern; Offset moves it vertically.
+- DEPTH expands or contracts the complete pattern; OFFSET moves it vertically. Both are small bipolar knobs with centre-origin indicators and a `0%` centre readout. Nonzero values show one decimal place.
 - Cycle the polarity LED through Unipolar +, Bipolar and Unipolar - to choose how modulation moves its targets.
 - HUE, SAT and LUM set the step colour. Click the padlock beside LUM to save those values as the default and protect them from effect presets. A yellow lock is active; moving any colour control away from the saved values turns it grey, and returning to the saved values relights it.
 
@@ -390,10 +392,10 @@ User sequences are stored as `.duskseq` files in the portable Sequences folder.
 - Use Save to update the current preset or Save As to create a new `.duskpreset`. Dusk asks for explicit confirmation before either action overwrites an existing file.
 - Use the arrow buttons, keyboard Left/Right keys or mouse wheel over the preset name to step through presets.
 - Right-click a preset in the browser list for Copy, Paste and Delete. Delete asks for confirmation and moves the preset to the Windows Recycle Bin rather than permanently removing it.
-- MIX LOCK keeps the current MIX value when another preset is loaded.
+- MIX LOCK keeps the current MIX value when another preset is loaded. Main and browser MIX use the signed dry/wet scale (-100% dry, 0% balanced, 100% wet), without changing stored values. Hold Shift before dragging or scrolling a rotary or target-depth knob for finer adjustment.
 - The global Power LED bypasses or enables Dusk processing.
 - Middle-click a knob to restore its factory Init value. Left-button double-click restores the value saved in the current preset; double-clicks with other mouse buttons are ignored.
-- Press the MIDI socket button to enter MIDI Learn. Click an outlined control, WAVEFORM, USER, or either STEPS/GATE nudge arrow pair, then move a MIDI CC controller to assign it. Assigned CC numbers appear at the bottom-centre of their controls; right-click an outlined control to clear its assignment. WAVEFORM spans all generated shapes and USER spans the currently available saved sequences. HUE, SAT and LUM remain automation controls but are intentionally excluded from MIDI Learn. The nudge actions use absolute 0–127 MIDI: every signed controller-position change rotates the corresponding 32-cell pattern by the same number of cells. MIDI mappings are global rather than preset-specific and continue working while the editor is closed.
+- Press the MIDI socket button to enter MIDI Learn. Click an outlined control, WAVEFORM, USER, or either STEPS/GATE nudge arrow pair, then move a MIDI CC controller to assign it. Assigned CC numbers appear at the bottom-centre of their controls; right-click an outlined control to clear its assignment. WAVEFORM spans all generated shapes and USER spans the currently available saved sequences. HUE, SAT and LUM remain automation controls but are intentionally excluded from MIDI Learn. The nudge actions use absolute 0–127 MIDI: every signed controller-position change rotates the corresponding 32-cell pattern by the same number of cells. MIDI mappings are saved in each plug-in instance in its DAW project, never globally or in effect presets, and continue working while the editor is closed. New instances and older projects without a saved map start unassigned; the former global MidiLearn.ini is ignored. The cursor stays an arrow outside eligible outlined controls and becomes a pointing hand inside the actual target or assigned CC badge.
 - THEME fades the continuous indigo, violet, pink and orange sunset surround toward neutral charcoal. The Filter and Sequencer remain separate panels while sharing one unbroken vertical colour progression. Dusk does not use background artwork, so the upper indigo strip remains fully opaque throughout the Theme range while the panel colouring continues to follow THEME.
 - Click the gear beside THEME to open the floating Theme Editor. It scales with GUI Zoom and changes Dusk's component, panel, menu, sequencer and sunset colours live. Click the colour preview to type or paste an RGB hex code. Load lists `.xml` themes in `Themes`, including folders as submenus. Save confirms writing the loaded theme; Save As creates a new file. Set as Default saves colours for new instances. Component themes are separate from effect presets and DAW instance state.
 - Drag the resize handle to scale this plugin instance from 75% to 300%, or click the Dusk logo and choose a fixed 25% step in the GUI Zoom menu. Use `Set as Default` when the current size should become the starting zoom for new instances; ordinary resizing does not change that global default.
@@ -428,7 +430,7 @@ Place the project at `_Projects\Dusk` beside `_Projects\_Tools`, then double-cli
 
 The supplied build script expects:
 
-- CMake at `_Projects\_Tools\cmake\_4.4.2\bin\cmake.exe`;
+- CMake at `_Projects\_Tools\cmake\_4.5.1\bin\cmake.exe`;
 - JUCE 9.0.4 at `_Projects\_Tools\JUCE\_9.0.4`; and
 - Visual Studio Community 2026 with the x64 C++ toolchain.
 

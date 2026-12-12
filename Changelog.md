@@ -1,5 +1,30 @@
 # Dusk Changelog
 
+## 1.33.4 — Designer Heading Refinements — 12 December 2026
+
+- Rename OTA CELL to CELL DR, Sallen-Key C VAR to CMP VAR, Spectral Bank CNTR to CONTRST, and all SPRD captions to SPREAD in both Designers. Keep full tooltips, natural 10.5 px bold text, drag markers, control geometry and DSP unchanged.
+
+## 1.33.3 — Designer Heading Abbreviations — 12 December 2026
+
+- Apply the requested readable abbreviations to both filters' Designer headings, including resonance, limit, core, loop, stage, decay, gain, diode, inharmonicity, LPG level, bass loss, chip drive and feedback clip. Retain full tooltip names, natural 10.5 px bold headings, geometry, readouts and DSP.
+
+## 1.33.2 — Designer Readouts and Headings — 12 December 2026
+
+- Display actual DSP-derived units for nine Designer parameter types on both filters: Formant Spread, Phaser Spread/Stereo, Vactrol Rise/Fall, Korg-35 Feedback Tone and Spectral Bank Width/Pattern/Shift. Fall displays the base time constant before signal-dependent Memory. Raw ranges, defaults, automation and DSP remain unchanged.
+- Increase all Designer captions to 10.5 px bold, abbreviate long captions and draw without horizontal fitting. Keep full parameter names in label/knob help and preserve the drag markers, cell geometry and knob sizes.
+
+## 1.33.1 — Preset Browser Alignment — 12 December 2026
+
+- Matched Template v0.1.52 preset-list and heading widths, narrowing both by 16 px to leave an 11 px gap before the widened SEQ button. No other controls or DSP changed.
+
+## 1.33.0 — Template v0.1.52 Sequencer and MIDI Learn — 12 December 2026
+
+- Port Template step scrolling, original help plus live step values, arrow cursor, shared Shift precision for rotaries, steps and target depths, and smaller bipolar DEPTH/OFFSET rotaries with 0% centre readout.
+- Match the signed MIX display, top-bar geometry, independent 8 px green SEQ LED in the 46 px button, green panel ON and orange HOST SYNC. Preserve existing parameter values and Dusk-specific layout.
+- Add note-triggered ONCE and alphabetically sorted direction menu; retain original raw choice IDs. The extra choice changes the normalised direction range. Preserve the other direction algorithms and Dusk-specific target handling.
+- Use Template per-instance DAW MIDI mapping persistence and geometric hover hit testing. Ignore the old global file; keep presets separate, old action IDs, lock-free capture and editor-closed use.
+- Use shared CMake 4.5.1. Filter model source, identities, Resources and the ordinary sound parameter ranges remain unchanged. Windows compilation and in-host interaction still require verification.
+
 ## 1.32.2 — Gate Mode Alignment — 8 December 2026
 
 - Moved the four Gate Mode radio rows down by four pixels to match Template's 12-pixel first-row position while retaining Dusk's horizontal placement.
