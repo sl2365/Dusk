@@ -366,13 +366,13 @@ Press the text on `SEQ` to show or hide the 32-step parameter sequencer. Click i
 
 ### Creating a pattern
 
-- Click or drag vertically across the step grid to set values, or scroll over a step to adjust it. The information strip retains the original help and shows the hovered or edited step number and value. Hold Shift before dragging or scrolling for one-fifth normal adjustment; Shift-drag edits one step relative to its current value.
+- Click or drag vertically across the step grid to set values, or scroll over a step to adjust it. The information strip retains the original help and shows the hovered or edited step number and value. Hold Shift before dragging or scrolling for one-fifth normal adjustment; Shift-drag edits one step relative to its current value. Scroll up moves the visible bar edge up and scroll down moves it down in all three polarity modes.
 - Use WAVEFORM to replace the grid with a generated shape, or USER to recall a saved `.duskseq` pattern.
 - Set Start and End to restrict the active range; enable the link button to move that range without changing its length.
 - Choose Bounce, Loop, Once, Played, Random or Reverse. ONCE starts at the selected Start step on each MIDI note-on, plays to End once, then stops modulation and opens Gate until another note-on. HOST SYNC uses the host tempo in ONCE without locking its position to the host timeline.
 - Enable Host Sync for tempo-locked rates, or disable it for the free/played behaviour.
 - Attack and Release smooth rising and falling changes.
-- DEPTH expands or contracts the complete pattern; OFFSET moves it vertically. Both are small bipolar knobs with centre-origin indicators and a `0%` centre readout. Nonzero values show one decimal place.
+- DEPTH moves all steps towards neutral at negative settings or full magnitude at positive settings, without changing the stored pattern. At 0%, DEPTH restores the original curve; at -100%, all steps are neutral, and at 100%, all steps reach full magnitude before OFFSET. Bipolar steps retain their sign (neutral steps move positive). OFFSET moves the transformed pattern vertically. Both are small bipolar knobs with centre-origin indicators and a `0%` centre readout. Nonzero values show one decimal place.
 - Cycle the polarity LED through Unipolar +, Bipolar and Unipolar - to choose how modulation moves its targets.
 - HUE, SAT and LUM set the step colour. Click the padlock beside LUM to save those values as the default and protect them from effect presets. A yellow lock is active; moving any colour control away from the saved values turns it grey, and returning to the saved values relights it.
 

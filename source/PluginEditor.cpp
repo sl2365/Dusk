@@ -1129,7 +1129,9 @@ public:
             auto* parameter = steps[static_cast<std::size_t>(step)];
             if (parameter == nullptr) return;
             const float minimum = polarityMode == 1 ? 0.0f : 0.5f;
-            const float delta = (wheel.deltaY > 0.0f ? 1.0f : -1.0f)
+            // Wheel movement follows the visible bar edge in every polarity.
+            const float direction = polarityMode == 2 ? -1.0f : 1.0f;
+            const float delta = direction * (wheel.deltaY > 0.0f ? 1.0f : -1.0f)
                 * (event.mods.isShiftDown() ? 0.005f : 0.025f);
             const float value = parameter->convertFrom0to1(parameter->getValue());
             setParameterActualValue(parameter, juce::jlimit(minimum, 1.0f, value + delta));
@@ -2185,7 +2187,7 @@ public:
         luminanceSlider.setTooltip("Adjust only the luminance of the sequencer steps");
         attackSlider.setTooltip("Smooth the rising edge between sequence steps");
         releaseSlider.setTooltip("Smooth the falling edge between sequence steps");
-        peakSlider.setTooltip("Shrink or expand the sequence shape; 0% leaves it unchanged");
+        peakSlider.setTooltip("Move all steps toward neutral or full scale; 0% restores the original curve");
         moveSlider.setTooltip("Offset the complete sequence up or down");
         nudgeLeft.setTooltip("Move the step values one position left");
         nudgeRight.setTooltip("Move the step values one position right");
@@ -2684,12 +2686,12 @@ public:
         bipolarButton.setBounds(56, 88, 84, 24);
         attackLabel.setBounds(16, 118, 68, 13);
         releaseLabel.setBounds(82, 118, 68, 13);
-        peakLabel.setBounds(149, 88, 64, 13);
-        moveLabel.setBounds(149, 156, 64, 13);
+        peakLabel.setBounds(149, 93, 64, 13);
+        moveLabel.setBounds(149, 161, 64, 13);
         attackSlider.setBounds(24, 131, 52, 49);
         releaseSlider.setBounds(90, 131, 52, 49);
-        peakSlider.setBounds(153, 102, 56, 40);
-        moveSlider.setBounds(153, 170, 56, 40);
+        peakSlider.setBounds(153, 107, 56, 40);
+        moveSlider.setBounds(153, 175, 56, 40);
         nudgeLeft.setBounds(27, 204, 20, 20);
         nudgeRight.setBounds(53, 204, 20, 20);
         gateNudgeLeft.setBounds(93, 204, 20, 20);
@@ -4832,7 +4834,7 @@ DuskAudioProcessorEditor::DuskAudioProcessorEditor(DuskAudioProcessor& p)
     logoMenuButton.onClick = [this] { showLogoZoomMenu(); };
     content.addAndMakeVisible(logoMenuButton);
 
-    versionLabel.setText("v1.33.4", juce::dontSendNotification);
+    versionLabel.setText("v1.33.5", juce::dontSendNotification);
     versionLabel.setJustificationType(juce::Justification::centred);
     versionLabel.setColour(juce::Label::textColourId, knobIndicatorColour);
     versionLabel.setFont(juce::Font(juce::FontOptions(8.5f,
@@ -6529,7 +6531,7 @@ DuskAudioProcessorEditor::DuskAudioProcessorEditor(DuskAudioProcessor& p)
     content.addAndMakeVisible(randomButton);
 
     information.setText(
-        "DUSK 1.33.4 | Designer heading abbreviations.",
+        "DUSK 1.33.5 | Sequencer depth and wheel direction.",
         juce::dontSendNotification);
     information.setColour(juce::Label::textColourId,
                           juce::Colours::lightgrey);

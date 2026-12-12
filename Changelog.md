@@ -1,5 +1,11 @@
 # Dusk Changelog
 
+## 1.33.5 — Template Sequencer Depth and Wheel Direction — 12 December 2026
+
+- Copy Template v0.1.57 applyDepthOffset exactly: positive DEPTH interpolates every step towards full magnitude, including neutral steps, without rewriting the stored pattern. Centre and negative arithmetic is unchanged. Existing positive DEPTH settings intentionally change their modulation shape.
+- Match Template DEPTH/OFFSET bounds exactly, lowering both labels and rotaries 5 px with their 68 px spacing and sizes preserved. Copy the updated DEPTH tooltip.
+- Copy Template step wheel direction handling exactly: up moves the bar edge upwards and down moves it downwards in all three polarities, including Shift fine adjustment. No changes to other controls, filter DSP, Gate, parameter IDs or preset formats. Windows build and host visual/interaction verification outstanding.
+
 ## 1.33.4 — Designer Heading Refinements — 12 December 2026
 
 - Rename OTA CELL to CELL DR, Sallen-Key C VAR to CMP VAR, Spectral Bank CNTR to CONTRST, and all SPRD captions to SPREAD in both Designers. Keep full tooltips, natural 10.5 px bold text, drag markers, control geometry and DSP unchanged.
