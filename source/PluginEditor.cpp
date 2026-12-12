@@ -3562,7 +3562,7 @@ void DuskAudioProcessorEditor::ResponseDisplay::paint(juce::Graphics& g)
         parameterValue("filter2Enabled") >= 0.5f
     };
     const int routing = juce::jlimit(
-        0, 3, juce::roundToInt(parameterValue("routing")));
+        0, 4, juce::roundToInt(parameterValue("routing")));
     const std::array<int, 2> filterType {
         juce::jlimit(0, 8,
             juce::roundToInt(parameterValue("filter1Type"))),
@@ -4201,6 +4201,8 @@ void DuskAudioProcessorEditor::LookAndFeel::drawToggleButton(
         button.getProperties().getWithDefault("snowflakeIcon", false));
     const bool listIcon = static_cast<bool>(
         button.getProperties().getWithDefault("listIcon", false));
+    const bool swapFiltersIcon = static_cast<bool>(
+        button.getProperties().getWithDefault("swapFiltersIcon", false));
     const bool themeGearIcon = static_cast<bool>(
         button.getProperties().getWithDefault("themeGearIcon", false));
     const int presetArrowDirection = static_cast<int>(
@@ -4273,7 +4275,7 @@ void DuskAudioProcessorEditor::LookAndFeel::drawToggleButton(
         return;
     }
 
-    if (snowflakeIcon || listIcon || themeGearIcon
+    if (snowflakeIcon || listIcon || themeGearIcon || swapFiltersIcon
         || presetArrowDirection != 0
         || saveIcon || saveAsIcon || folderIcon || rangeLinkIcon
         || randomIcon || mixLockIcon || standardTextButton || midiIcon)
@@ -4319,6 +4321,24 @@ void DuskAudioProcessorEditor::LookAndFeel::drawToggleButton(
             g.setColour(duskTheme::ink(*this, juce::Colour(0xff242a30)));
             g.fillEllipse(centre.x - 1.0f, centre.y + 1.0f,
                           2.0f, 2.0f);
+        }
+        else if (swapFiltersIcon)
+        {
+            // Two opposing horizontal arrows, in the shared monochrome ink.
+            const auto c = bounds.getCentre();
+            juce::Path arrows;
+            arrows.startNewSubPath(c.x - 7.0f, c.y - 3.5f);
+            arrows.lineTo(c.x + 7.0f, c.y - 3.5f);
+            arrows.startNewSubPath(c.x + 3.5f, c.y - 7.0f);
+            arrows.lineTo(c.x + 7.0f, c.y - 3.5f);
+            arrows.lineTo(c.x + 3.5f, c.y);
+            arrows.startNewSubPath(c.x + 7.0f, c.y + 3.5f);
+            arrows.lineTo(c.x - 7.0f, c.y + 3.5f);
+            arrows.startNewSubPath(c.x - 3.5f, c.y);
+            arrows.lineTo(c.x - 7.0f, c.y + 3.5f);
+            arrows.lineTo(c.x - 3.5f, c.y + 7.0f);
+            g.strokePath(arrows, juce::PathStrokeType(1.5f,
+                juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
         }
         else if (midiIcon)
         {
@@ -4834,7 +4854,7 @@ DuskAudioProcessorEditor::DuskAudioProcessorEditor(DuskAudioProcessor& p)
     logoMenuButton.onClick = [this] { showLogoZoomMenu(); };
     content.addAndMakeVisible(logoMenuButton);
 
-    versionLabel.setText("v1.33.5", juce::dontSendNotification);
+    versionLabel.setText("v1.33.6", juce::dontSendNotification);
     versionLabel.setJustificationType(juce::Justification::centred);
     versionLabel.setColour(juce::Label::textColourId, knobIndicatorColour);
     versionLabel.setFont(juce::Font(juce::FontOptions(8.5f,
@@ -5857,6 +5877,34 @@ DuskAudioProcessorEditor::DuskAudioProcessorEditor(DuskAudioProcessor& p)
     };
     content.addAndMakeVisible(componentThemeButton);
 
+    swapFiltersButton.setName("Swap Filters");
+    swapFiltersButton.setTooltip(
+        "Exchange both filters' complete settings and sequencer targets without changing routing, global controls or MIDI Learn assignments.");
+    swapFiltersButton.setMouseCursor(juce::MouseCursor::PointingHandCursor);
+    swapFiltersButton.getProperties().set("swapFiltersIcon", true);
+    swapFiltersButton.setClickingTogglesState(false);
+    swapFiltersButton.onClick = [this]
+    {
+        const juce::ScopedValueSetter<bool> guard(applyingFilterModel, true);
+        if (! processor.swapFilterSettings())
+            return;
+        std::swap(selectedFactoryFilterModels[0], selectedFactoryFilterModels[1]);
+        std::swap(selectedUserFilterModelFiles[0], selectedUserFilterModelFiles[1]);
+        refreshFilterModelBoxes();
+        updateArchitectureContext();
+        for (int filter = 1; filter <= 2; ++filter)
+        {
+            updateFilterTypeButtons(filter);
+            updateCombModeButtons(filter);
+            updateDistortionPlacementButtons(filter);
+        }
+        updatePresetBrowserVisibility();
+        information.setText(
+            "SWAP FILTERS | Both filter configurations and their sequencer targets exchanged.",
+            juce::dontSendNotification);
+    };
+    content.addAndMakeVisible(swapFiltersButton);
+
     browserMixDial = addDial(
         "mix", "MIX",
         "Browser copy of the main Mix control. It changes the same Mix level without becoming a sequencer target.");
@@ -5940,7 +5988,7 @@ DuskAudioProcessorEditor::DuskAudioProcessorEditor(DuskAudioProcessor& p)
         architectureNames.add(descriptor.displayName);
     distortionTypeNames.sortNatural();
     routingBox.addItemList(
-        { "Filter 1", "Filter 2", "1 > 2", "1 + 2" }, 1);
+        { "Filter 1", "Filter 2", "1 > 2", "1 + 2", "2 > 1" }, 1);
     filter1ArchitectureBox.addItemList(architectureNames, 1);
     filter2ArchitectureBox.addItemList(architectureNames, 1);
     filter1TypeBox.addItemList(
@@ -5960,7 +6008,7 @@ DuskAudioProcessorEditor::DuskAudioProcessorEditor(DuskAudioProcessor& p)
     filter2DistortionPlacementBox.addItemList(
         { "Pre", "Internal", "Post" }, 1);
     configureCombo(routingBox, routingLabel, "Routing",
-        "Choose Filter 1 only, Filter 2 only, serial Filter 1 into Filter 2, or parallel processing.");
+        "Choose either filter alone, serial processing in either order, or parallel processing.");
     configureCombo(filter1ArchitectureBox, filter1ArchitectureLabel,
         "Architecture",
         "Choose Filter 1's genuine DSP structure. Factory and User Models configure its supported Designer controls rather than replace the architecture.");
@@ -6531,7 +6579,7 @@ DuskAudioProcessorEditor::DuskAudioProcessorEditor(DuskAudioProcessor& p)
     content.addAndMakeVisible(randomButton);
 
     information.setText(
-        "DUSK 1.33.5 | Sequencer depth and wheel direction.",
+        "DUSK 1.33.6 | Filter swap and reverse routing.",
         juce::dontSendNotification);
     information.setColour(juce::Label::textColourId,
                           juce::Colours::lightgrey);
@@ -10534,8 +10582,9 @@ void DuskAudioProcessorEditor::resized()
     filterViewButton.setBounds(318, 9, 114, 18);
     designerViewButton.setBounds(318, 25, 114, 18);
     viewSwitcherButton.setBounds(317, 8, 118, 36);
-    routingLabel.setBounds(479, 2, 110, 12);
-    routingBox.setBounds(479, 16, 110, 26);
+    swapFiltersButton.setBounds(453, 13, 26, 26);
+    routingLabel.setBounds(503, 2, 110, 12);
+    routingBox.setBounds(503, 16, 110, 26);
     currentPresetLabel.setBounds(627, 13, 96, 26);
     previousPresetButton.setBounds(723, 13, 21, 26);
     nextPresetButton.setBounds(744, 13, 21, 26);

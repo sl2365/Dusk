@@ -47,6 +47,7 @@ public:
     // message thread.
     bool isMidiLearnTarget(const juce::String& id) const;
     void nudgeSequencerPattern(bool gates, int displacement);
+    bool swapFilterSettings();
     int getEditorZoomPercent() const noexcept
     {
         return editorZoomPercent.load(std::memory_order_relaxed);

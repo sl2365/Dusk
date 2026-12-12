@@ -31,7 +31,7 @@ Dusk creates a portable `Dusk_Data` folder beside the installed plugin. Existing
 
 ## Quick start
 
-1. Select `Filter 1`, `Filter 2`, `1 > 2` or `1 + 2` from Routing.
+1. Select `Filter 1`, `Filter 2`, `1 > 2`, `2 > 1` or `1 + 2` from Routing.
 2. Use each amber filter LED to switch that filter on or off. Lit means on.
 3. Choose an Architecture for each active filter. Clean SVF, Ladder, Diode Ladder, Steiner-Parker, Vactrol/LPG, Korg-35/MS-20, OTA and Sallen-Key use the standard Type control; Comb, Formant, Phaser, Modal Resonator and Spectral Bank provide their own main controls.
 4. For standard architectures, select one of the nine response-curve icons, then set Cutoff and Resonance. LPF, BPF, HPF, Notch and Peak use the continuous 6–48 dB/octave Slope; LO SHELF, HI SHELF, Bell and Tilt replace Slope with a -18 to +18 dB Gain control. Comb uses Frequency, Feedback and Damping; Formant uses Vowel, Shift and Focus; Phaser uses Frequency, Feedback and Depth; Modal Resonator uses Frequency, Decay and Body; Spectral Bank uses Frequency, Span and Depth.
@@ -48,7 +48,10 @@ Hover any control or its label to see its matching description in the fixed help
 | Filter 1 | Filter 1 only |
 | Filter 2 | Filter 2 only |
 | 1 > 2 | Filter 1 feeds Filter 2 in series |
+| 2 > 1 | Filter 2 feeds Filter 1 in series |
 | 1 + 2 | Both filters process the input in parallel and are gain-compensated before mixing |
+
+The two-arrow SWAP button exchanges all Filter 1 and Filter 2 settings, including inactive Designer parameters, filter power and distortion, and moves filter-specific sequencer assignments to the corresponding opposite filter. Routing, global settings, MIDI Learn and host automation parameter identities stay unchanged. Use `2 > 1` to reverse serial processing without exchanging any settings. Live DSP history remains with each engine; the response graph represents the small-signal response, for which both serial orders are equivalent.
 
 The response display follows the selected architectures and their applicable FILTER and DESIGNER controls. It shows the exact small-signal filter response; nonlinear saturation, high-level limiting and selectable distortion cannot be represented by one fixed level-independent curve. Comb Stereo Spread and Phaser Stereo are excluded because the compact display represents the centre-tuned mono response. Modal Resonator shows every active mode, its decay envelope and the Body blend. Spectral Bank shows every active analysis band with its Width, Pattern, Shift, Contrast and Tilt weighting. Sallen-Key includes Q Curve, Cell Gain, Stage Coupling, Component Variation and HF Damping; Op Sat is nonlinear and therefore excluded. Diode Ladder includes Stage Tilt, Resonance Loss, Resonance Compensation and its 5 Hz DC protection. Steiner-Parker includes Pole Spread, Resonance Curve, Resonance Compensation and DC protection. Their diode drive, feedback clipping and Bias controls are nonlinear and are excluded from the level-independent curve. Vactrol/LPG includes its static LPG Level and Bleed attenuation; the time-dependent Rise, Fall and Memory controls and nonlinear Warmth are not representable by a static curve. Korg-35/MS-20 includes Feedback Tone, Bass Loss and Resonance Compensation; Chip Drive, Feedback Clip and Bias are nonlinear and are excluded.
 

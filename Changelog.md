@@ -1,5 +1,10 @@
 # Dusk Changelog
 
+## 1.33.6 — Filter Swap and Reverse Routing — 12 December 2026
+
+- Add a monochrome two-arrow 26 x 26 px SWAP button between FILTER/DESIGNER and Routing, with Routing moved right 24 px. Exchange every paired filter parameter, including inactive architectures, power and distortion, and remap filter-specific sequencer target choices without changing their slot depths or enable states. Keep global values, MIDI mappings and automation identities fixed.
+- Append `2 > 1` serial routing, preserving existing raw routing choices and existing filter algorithms. The normalised routing automation range changes with the fifth choice. Graph and engine activation support both serial orders. Live engine history is not swapped; in-host transitions and Windows build remain unverified.
+
 ## 1.33.5 — Template Sequencer Depth and Wheel Direction — 12 December 2026
 
 - Copy Template v0.1.57 applyDepthOffset exactly: positive DEPTH interpolates every step towards full magnitude, including neutral steps, without rewriting the stored pattern. Centre and negative arithmetic is unchanged. Existing positive DEPTH settings intentionally change their modulation shape.

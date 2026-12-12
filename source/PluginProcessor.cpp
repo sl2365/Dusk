@@ -625,6 +625,65 @@ void DuskAudioProcessor::nudgeSequencerPattern(bool gates, int displacement)
     }
 }
 
+bool DuskAudioProcessor::swapFilterSettings()
+{
+    // Message-thread action. Snapshot both sides and every target before
+    // notifying the host; never exchange engine history or MIDI CC mappings.
+    struct Edit
+    {
+        juce::RangedAudioParameter* parameter;
+        float value;
+    };
+    std::vector<Edit> edits;
+    for (auto* entry : getParameters())
+    {
+        auto* first = dynamic_cast<juce::RangedAudioParameter*>(entry);
+        if (first == nullptr || ! first->getParameterID().startsWith("filter1"))
+            continue;
+        auto* second = parameters.getParameter(
+            "filter2" + first->getParameterID().substring(7));
+        if (second == nullptr)
+            return false;
+        edits.push_back({ first, second->getValue() });
+        edits.push_back({ second, first->getValue() });
+    }
+    if (edits.empty())
+        return false;
+
+    for (int slot = 0; slot < dusk::sequencer::targetSlotCount; ++slot)
+    {
+        auto* parameter = parameters.getParameter(
+            dusk::sequencer::targetParameterId(slot));
+        if (parameter == nullptr)
+            return false;
+        const int choice = juce::roundToInt(
+            parameter->convertFrom0to1(parameter->getValue()));
+        if (choice <= 0 || choice > static_cast<int>(dusk::sequencer::targets.size()))
+            continue;
+        const juce::String id = dusk::sequencer::targets[
+            static_cast<size_t>(choice - 1)].parameterId;
+        const bool first = id.startsWith("filter1");
+        if (! first && ! id.startsWith("filter2"))
+            continue;
+        const int other = dusk::sequencer::targetChoiceForParameter(
+            juce::String(first ? "filter2" : "filter1") + id.substring(7));
+        if (other <= 0)
+            return false;
+        edits.push_back({ parameter, parameter->convertTo0to1(
+            static_cast<float>(other)) });
+    }
+
+    for (const auto& edit : edits)
+    {
+        if (edit.parameter->getValue() == edit.value)
+            continue;
+        edit.parameter->beginChangeGesture();
+        edit.parameter->setValueNotifyingHost(edit.value);
+        edit.parameter->endChangeGesture();
+    }
+    return true;
+}
+
 void DuskAudioProcessor::loadDefaultInterfacePreferences()
 {
     juce::StringArray lines;
@@ -1258,7 +1317,7 @@ DuskAudioProcessor::createParameterLayout()
     layout.push_back(std::make_unique<APC>(
         juce::ParameterID(ParameterIds::routing, 1), "Filter Routing",
         juce::StringArray { "Filter 1", "Filter 2", "Serial 1 to 2",
-                            "Parallel" }, 2));
+                            "Parallel", "Serial 2 to 1" }, 2));
     layout.push_back(std::make_unique<APC>(
         juce::ParameterID(ParameterIds::filter1Architecture, 1),
         "Filter 1 Architecture", architectureNames, 0));
@@ -5611,7 +5670,7 @@ void DuskAudioProcessor::processBlock(
     }
 
     const int routing = juce::jlimit(
-        0, 3, static_cast<int>(std::lround(load(raw.routing))));
+        0, 4, static_cast<int>(std::lround(load(raw.routing))));
     const std::array<int, filterEngineCount> architecture {
         dusk::architecture::normaliseChoice(static_cast<int>(std::lround(
             load(raw.filter1Architecture)))),
@@ -5934,6 +5993,9 @@ void DuskAudioProcessor::processBlock(
             if (routing == 3)
                 return 0.5f * (processEngine(input, 0, channel)
                              + processEngine(input, 1, channel));
+            if (routing == 4)
+                return processEngine(
+                    processEngine(input, 1, channel), 0, channel);
             return processEngine(
                 processEngine(input, 0, channel), 1, channel);
         };

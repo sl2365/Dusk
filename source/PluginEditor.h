@@ -304,6 +304,7 @@ private:
     LookAndFeel lookAndFeel;
     juce::Component content;
     juce::ToggleButton componentThemeButton;
+    juce::ToggleButton swapFiltersButton;
     std::unique_ptr<duskTheme::ComponentThemeEditor> componentThemeEditor;
     std::vector<std::unique_ptr<Dial>> dials;
     Dial* filter1DriveDial = nullptr;
