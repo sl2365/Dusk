@@ -418,44 +418,44 @@ The external Pre/Post path and each Architecture's Internal path use separate st
 
 ### Sequencer
 
-Press the text on `SEQ` to show or hide the 32-step parameter sequencer. Click its green LED to enable or disable modulation without opening the sequencer; it mirrors the panel ON LED. HOST SYNC uses an orange LED.
+Press the text on `SEQ` to show or hide the sequencer. Its green master LED enables or disables modulation without opening the panel. SEQ 1, SEQ 2 and SEQ 3 each have 32 steps and 16 target slots; the radio selects which bank to edit, while its own green LED controls whether that bank plays. The master and SEQ 1 start on; SEQ 2 and SEQ 3 start off. All three begin with a Sine pattern. HOST SYNC uses an orange LED.
 
 #### Creating a pattern
 
 - Draw steps by clicking or dragging vertically, or scroll to adjust them. The help strip shows the step number and value. Hold Shift for one-fifth adjustment; Shift-drag edits one step relative to its current value. Scroll up raises the bar and down lowers it in every polarity mode.
 - Use WAVEFORM to replace the grid with a generated shape, or USER to recall a saved `.duskseq` pattern.
 - Set Start and End to restrict the active range; enable the link button to move that range without changing its length.
-- Choose Bounce, Loop, Once, Played, Random or Reverse. ONCE starts at the selected Start step on each MIDI note-on, plays to End once, then stops modulation and opens Gate until another note-on. HOST SYNC uses the host tempo in ONCE without locking its position to the host timeline.
+- Choose Bounce, Forward, Once, Played, Random or Reverse. ONCE starts at the selected Start step on each MIDI note-on, plays to End once, then stops modulation and opens Gate until another note-on. HOST SYNC uses the host tempo in ONCE without locking its position to the host timeline.
 - Enable Host Sync for tempo-locked rates, or disable it for the free/played behaviour.
-- Attack and Release smooth rising and falling changes.
+- SQ ATT and SQ REL smooth rising and falling modulation changes.
 - **DEPTH:** -100% contracts steps to neutral, 0% restores the original curve and 100% expands them to full magnitude. Bipolar steps retain their sign (neutral steps expand positive). OFFSET shifts the transformed pattern without changing stored steps.
 - Cycle the polarity LED through Unipolar +, Bipolar and Unipolar - to choose how modulation moves its targets.
-- HUE, SAT and LUM set the step colour. Click the padlock beside LUM to save those values as the default and protect them from effect presets. A yellow lock is active; moving any colour control away from the saved values turns it grey, and returning to the saved values relights it.
+- Set the three step colours with the Sequencer 1, Sequencer 2 and Sequencer 3 entries in the Theme Editor. Disabled modulation banks dim their grids and controls.
 
 #### Assigning targets
 
-Drag a parameter label marked `::` onto one of the 16 target slots. The target's small knob sets its individual modulation Depth, using the same indigo accent as the Theme colour bar, and its LED enables or disables that assignment. `ANIMATE` displays the resulting control movement without replacing stored parameter values.
+Drag a parameter label marked `::` onto one of the selected bank's 16 target slots. The left knob sets individual modulation Depth; the right knob sets Phase from 0 to 360 degrees (360 is equivalent to 0). Their indicators use the Right gradient top / colour bar colour, and the LED enables or disables that assignment. Each parameter or shared filter knob position can belong to only one slot across all banks. When dragging an assigned target into another bank, Keep leaves it in place; Move transfers its Depth, Phase and enabled state. `ANIMATE` displays the resulting control movement without replacing stored parameter values.
 
 #### Gate steps
 
-Each step can be Off, Short, Long or Rest. SHORT and LONG set the open duration. Gate can act on Input, Effect, Output or be switched Off independently of parameter modulation.
+The single shared Gate pattern uses SEQ 1 timing and operates even with all modulation banks or the master SEQ off. Each step can be Off, Short, Long or Rest. SHORT and LONG set the open duration; GT ATT and GT REL set independent 1–100 ms two-stage opening and closing times (Init 2 ms). Gate Mode selects OFF, INPUT (effect input), EFFECT (processed wet signal) or OUTPUT (combined output). Changing routes fades the previous one back to unity. Gate cells use the Sequencer 1 colour and dim when Gate is off.
 
 User sequences are stored as `.duskseq` files in the portable Sequences folder.
 
 ### Presets and global controls
 
-- Open the preset browser with the list button.
+- Open the preset browser with the list button. Dusk creates `Presets/Default/INIT.duskpreset` when absent and never overwrites an existing INIT; loading it restores the factory sound settings and 50% THEME position.
 - Use Save to update the current preset or Save As to create a new `.duskpreset`. Dusk asks for explicit confirmation before either action overwrites an existing file.
 - Use the arrow buttons, keyboard Left/Right keys or mouse wheel over the preset name to step through presets.
 - Right-click a preset in the browser list for Copy, Paste and Delete. Delete asks for confirmation and moves the preset to the Windows Recycle Bin rather than permanently removing it.
 - MIX LOCK keeps the current MIX value when another preset is loaded. Main and browser MIX use the signed dry/wet scale (-100% dry, 0% balanced, 100% wet), without changing stored values. Hold Shift before dragging or scrolling a rotary or target-depth knob for finer adjustment.
 - The global Power LED bypasses or enables Dusk processing.
 - Middle-click a knob to restore its factory Init value. Left-button double-click restores the value saved in the current preset; double-clicks with other mouse buttons are ignored.
-- **MIDI Learn:** Click the MIDI socket, select an outlined control and move a MIDI CC controller. Right-click to clear an assignment. WAVEFORM selects generated shapes; USER selects saved sequences. HUE, SAT and LUM are automatable but excluded from MIDI Learn.
+- **MIDI Learn:** Click the MIDI socket, select an outlined control and move a MIDI CC controller. Right-click to clear an assignment. WAVEFORM selects generated shapes; USER selects saved sequences. Phase, Depth and Gate envelope controls can also be learned. Bank-specific actions belong to their respective banks; Gate actions are shared.
 - **MIDI nudges:** Learn either STEPS or GATE arrow pair using absolute 0–127 MIDI CC. Each signed position change rotates the corresponding 32-cell pattern by the same number of cells.
 - **MIDI storage:** Assignments work with the editor closed and are saved only in the individual DAW instance, never in effect presets or global settings. New instances and older projects without a saved map start unassigned; the former `MidiLearn.ini` is ignored.
-- THEME fades the continuous indigo, violet, pink and orange sunset surround toward neutral charcoal. The Filter and Sequencer remain separate panels while sharing one unbroken vertical colour progression. Dusk does not use background artwork, so the upper indigo strip remains fully opaque throughout the Theme range while the panel colouring continues to follow THEME.
-- **Theme Editor:** Click the gear to edit component, panel, menu, sequencer and sunset colours live. Click the colour preview to enter an RGB hex code. Load lists `.xml` themes and subfolders; Save confirms updates, Save As creates a file, and Set as Default applies to new instances. Themes are separate from presets and DAW state.
+- THEME fades from `Resources/background.png` at 0% to Dusk's six-colour sunset gradient at 100%. If the PNG is absent, `Resources/background.jpg` is used; without valid artwork, the gradient remains visible. The separate colour bar uses Right gradient top at every knob position and can be hidden in the Theme Editor.
+- **Theme Editor:** Click the gear to edit component, panel, menu, sequencer and sunset colours live. Right gradient top / colour bar includes a Hide Bar checkbox. Click a colour preview to enter an RGB hex code. Load lists `.xml` themes and subfolders; Save, Save As and Set as Default store colours, Hide Bar and THEME position together. Loading a theme restores them. A DAW project also remembers the selected theme file, Hide Bar and THEME position for this instance; effect presets store THEME position but do not change theme selection or Hide Bar. Older themes without a saved position leave the current knob unchanged.
 - Drag the resize handle to scale this plugin instance from 75% to 300%, or click the Dusk logo and choose a fixed 25% step in the GUI Zoom menu. Use `Set as Default` when the current size should become the starting zoom for new instances; ordinary resizing does not change that global default.
 - The randomise button changes supported filter and Designer controls within bounded ranges while leaving Architecture, routing, filter power, Placement, MIX, global Power and sequencer state unchanged.
 
@@ -467,11 +467,11 @@ Dusk keeps its user data beside `Dusk.vst3`:
 Dusk_Data/
 ├── Settings/
 │   ├── Settings.ini
-│   ├── SequencerColour.xml
 │   └── Theme.xml
 ├── Themes/
 │   └── *.xml (including subfolders)
 ├── Presets/
+│   ├── Default/INIT.duskpreset
 │   └── *.duskpreset
 ├── Sequences/
 │   └── *.duskseq
@@ -516,10 +516,10 @@ After building, load `dist/Dusk.vst3` in a Windows x64 VST3 host and check the f
 - [ ] Compare the response graph with low-level audio measurements; remember that nonlinear and time-dependent behaviour is not fully represented by the static curve.
 - [ ] Test all 17 distortion models in PRE, INTERNAL and POST placements, including the feedback requirements described above.
 - [ ] Save and recall User Models on both filters; verify unrelated filter settings remain unchanged.
-- [ ] Test the 32-step sequencer, all 16 target slots, timing, polarity, ONCE retriggering and all Gate routes.
+- [ ] Test all three 32-step sequencers and their 16 target slots, exclusive target moves, Phase, timing, polarity, ONCE retriggering, independent Gate routes and Gate Attack/Release.
 - [ ] Save and reload presets and sequences; verify MIX LOCK, control resets and portable storage.
 - [ ] Learn MIDI CCs, close the editor, and verify control operation. Save and reopen the DAW project and confirm mappings remain instance-specific.
-- [ ] Check theme editing, zoom, resizing, context help and control-label visibility across supported sizes.
+- [ ] Check theme editing, Hide Bar and THEME position after theme loading, preset recall and a PHI project restart. Check zoom, resizing, context help and control-label visibility across supported sizes.
 - [ ] Listen for unwanted clicks, instability or excessive CPU use when automating controls and switching architectures.
 
 These are recommended validation steps, not a report of completed tests. If compilation fails, inspect `Results.log`.

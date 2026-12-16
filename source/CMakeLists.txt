@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(Dusk VERSION 1.33.6 LANGUAGES C CXX)
+project(Dusk VERSION 1.33.11 LANGUAGES C CXX)
 
 set(JUCE_DIR "${CMAKE_CURRENT_LIST_DIR}/../../_Tools/JUCE/_9.0.4")
 if(NOT EXISTS "${JUCE_DIR}/CMakeLists.txt")
@@ -8,7 +8,7 @@ endif()
 add_subdirectory("${JUCE_DIR}" "${CMAKE_BINARY_DIR}/JUCE")
 
 juce_add_plugin(Dusk
-    VERSION 1.33.6
+    VERSION 1.33.11
     COMPANY_NAME "sl23"
     BUNDLE_ID "com.sl23.dusk"
     IS_SYNTH FALSE
@@ -24,8 +24,15 @@ juce_add_plugin(Dusk
     VST3_CATEGORIES Fx Filter
     PRODUCT_NAME "Dusk")
 
-juce_add_binary_data(DuskResources
-    SOURCES "${CMAKE_CURRENT_LIST_DIR}/../Resources/dusk_logo.png")
+set(ARTWORK_SOURCES "${CMAKE_CURRENT_LIST_DIR}/../Resources/dusk_logo.png")
+if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/../Resources/background.png")
+    list(APPEND ARTWORK_SOURCES "${CMAKE_CURRENT_LIST_DIR}/../Resources/background.png")
+    target_compile_definitions(Dusk PRIVATE DCA_HAS_BACKGROUND_PNG=1)
+elseif(EXISTS "${CMAKE_CURRENT_LIST_DIR}/../Resources/background.jpg")
+    list(APPEND ARTWORK_SOURCES "${CMAKE_CURRENT_LIST_DIR}/../Resources/background.jpg")
+    target_compile_definitions(Dusk PRIVATE DCA_HAS_BACKGROUND_JPG=1)
+endif()
+juce_add_binary_data(DuskResources SOURCES ${ARTWORK_SOURCES})
 
 juce_generate_juce_header(Dusk)
 target_sources(Dusk PRIVATE
@@ -34,8 +41,8 @@ target_sources(Dusk PRIVATE
     DuskDiodeLadder.cpp DuskSteinerParker.cpp DuskVactrolLpg.cpp
     DuskKorg35.cpp DuskSpectralBank.cpp
     PluginEditor.cpp PluginEditor.h MidiLearnIcon.h CompactRadioStyle.h
-    ThemePalette.h ComponentThemeEditor.h
-    InterfaceStateLogic.h
+    ThemePalette.h ComponentThemeEditor.h ThemeBackdrop.h
+    InterfaceStateLogic.h PresetStateCompatibility.h SequencerTargetOwnership.h
     DuskArchitectures.h DuskFilterTypes.h DuskSequencer.h)
 target_compile_features(Dusk PRIVATE cxx_std_17)
 target_compile_definitions(Dusk PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0)

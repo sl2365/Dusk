@@ -1,5 +1,32 @@
 # Dusk Changelog
 
+## 1.33.11 — Theme project and preset recall — 16 December 2026
+
+- Save and restore the selected theme path and Hide Bar in each DAW/PHI instance state; load the theme file when restoring a project and retain the stored bar state. Refresh open editor after state restoration.
+- Save and restore THEME position in both theme XML and effect presets; generated INIT restores 50%. A preset changes only the artwork/gradient blend, retaining the instance’s selected theme and Hide Bar. Legacy presets without a saved blend retain the current position.
+- Windows build and live PHI restart remain to be verified.
+
+## 1.33.10 — Template v0.1.80 sequencer/Gate and theme recall — 16 December 2026
+
+- Port the actual Template three-bank sequencer, per-target Phase, exclusive target ownership and independent Gate with GT ATT/GT REL, final-sample markers and two-stage route envelopes. Preserve all Dusk filter engines, dynamic target positions, stable target IDs, swap and routing.
+- Apply approved preset/DAW schema completion, bank-local MIDI actions and theme bank colours, with independent shared Gate controls and exact shared panel geometry. Retain six sunset colours, compact dropdowns and existing INIT creation.
+- Save and restore Hide Bar and THEME artwork/gradient position in theme XML, including Save, Save As and Set as Default. Older colour files without a knob value retain the current blend until resaved. Reset all restores visible bar and 50% blend.
+- Update the separately supplied README and development instructions. Header-level numeric tests against Template passed; Windows build and host visual/audio verification remain outstanding.
+
+## v1.33.9
+
+- Removed five unused parameter names from the dropdown renderer override to resolve MSVC C4100 warnings without changing its signature or rendering.
+
+## 1.33.8 — Six-colour right gradient — 16 December 2026
+
+- Restore the four intermediate sunset colour roles with their original XML keys, factory colours and gradient stops. Preserve artwork fade, independent outline-free colour bar and Hide Bar. Existing themes missing these roles use factory colours. No DSP or sequencer changes. Windows build and host visuals remain unverified.
+
+## 1.33.7 — Theme, Dropdown and INIT candidate — 16 December 2026
+
+- Port Template artwork-to-gradient surround, outline-free bar, Hide Bar and compatible theme XML loading, retaining Dusk gradient endpoints.
+- Apply compact Template dropdown rendering throughout Dusk. Create Default/INIT.duskpreset from initial parameters when absent.
+- Partial integration only: existing single-bank sequencer, Gate and sound-state compatibility remain unchanged. Windows build and host tests outstanding.
+
 ## 1.33.6 — Filter Swap and Reverse Routing — 12 December 2026
 
 - Add a monochrome two-arrow 26 x 26 px SWAP button between FILTER/DESIGNER and Routing, with Routing moved right 24 px. Exchange every paired filter parameter, including inactive architectures, power and distortion, and remap filter-specific sequencer target choices without changing their slot depths or enable states. Keep global values, MIDI mappings and automation identities fixed.

@@ -2,6 +2,8 @@
 #include "DuskFilterTypes.h"
 #include "PluginEditor.h"
 #include "InterfaceStateLogic.h"
+#include "PresetStateCompatibility.h"
+#include <charconv>
 #include <algorithm>
 #include <cmath>
 #include <iterator>
@@ -258,14 +260,6 @@ constexpr auto bypass = "bypass";
 constexpr float smoothingSeconds = 0.020f;
 constexpr float nonlinearSmoothingSeconds = 0.050f;
 constexpr float combFrequencySmoothingSeconds = 0.085f;
-constexpr std::array<const char*, 3> colourIds
-{{
-    "sequencerHue", "sequencerSaturation", "sequencerLuminance"
-}};
-constexpr auto waveformLearnId = "sequencerWaveformAction";
-constexpr auto userWaveformLearnId = "sequencerUserWaveformAction";
-constexpr auto stepNudgeLearnId = "sequencerStepNudge";
-constexpr auto gateNudgeLearnId = "sequencerGateNudge";
 constexpr float maximumDriveGain = 16.0f;
 constexpr int externalDistortionStateBank = 0;
 constexpr int cleanInternalDistortionStateBank = 1;
@@ -281,24 +275,7 @@ constexpr std::array<int, 17> distortionAlgorithmForSortedChoice
     10, 9, 3, 13, 1, 0, 12, 2
 };
 
-void setActual(juce::AudioProcessorValueTreeState& parameters,
-               const juce::String& id, float value)
-{
-    if (auto* parameter = parameters.getParameter(id))
-    {
-        if (! std::isfinite(value))
-            return;
-        const auto range = parameter->getNormalisableRange();
-        const auto normalised = parameter->convertTo0to1(
-            range.snapToLegalValue(juce::jlimit(range.start, range.end,
-                                                value)));
-        if (parameter->getValue() == normalised)
-            return;
-        parameter->beginChangeGesture();
-        parameter->setValueNotifyingHost(normalised);
-        parameter->endChangeGesture();
-    }
-}
+
 
 template <typename Float>
 Float shapedResonance(Float resonance, Float shape) noexcept
@@ -330,7 +307,7 @@ float onePoleCoefficient(float cutoffHz, double sampleRate) noexcept
 
 bool isSequencerNudge(const juce::String& id)
 {
-    return id == stepNudgeLearnId || id == gateNudgeLearnId;
+    return dusk::sequencer::baseId(id) == "sequencerStepNudge" || id == "sequencerGateNudge";
 }
 }
 
@@ -352,6 +329,13 @@ DuskAudioProcessor::DuskAudioProcessor()
     for (auto& value : sequencerAnimatedNormalised)
         value.store(-1.0f, std::memory_order_relaxed);
     parameters.state.setProperty("schemaVersion", stateSchemaVersion, nullptr);
+    // Factory INIT restores the artwork/gradient blend to its neutral position.
+    parameters.state.setProperty("themePercent", 50.0, nullptr);
+    for (int bank = 0; bank < dusk::sequencer::bankCount; ++bank)
+        parameters.state.setProperty("waveform" + juce::String(bank + 1),
+            static_cast<int>(dusk::sequencer::Waveform::sine), nullptr);
+    factoryParameterState = parameters.copyState();
+    setSavedParameterState(parameters.copyState());
     getSettingsDirectory().createDirectory();
     themeSettings = getSettingsDirectory();
     if (themeSettings.createDirectory().failed()
@@ -366,12 +350,25 @@ DuskAudioProcessor::DuskAudioProcessor()
     themeSettings.createDirectory();
     duskTheme::readTheme(themeSettings.getChildFile("Theme.xml"),
                          componentColours);
+    if (componentColours.themePercent) syncThemeVisualState();
     getPresetsDirectory().createDirectory();
+    const auto initFolder = getPresetsDirectory().getChildFile("Default");
+    const auto initFile = initFolder.getChildFile("INIT.duskpreset");
+    if (initFolder.createDirectory().wasOk() && !initFile.exists())
+    {
+        auto initialState = factoryParameterState.createCopy();
+        initialState.removeProperty("currentPresetPath", nullptr);
+        if (const auto xml = initialState.createXml())
+        {
+            const juce::TemporaryFile temporary(initFile);
+            if (temporary.getFile().replaceWithText(xml->toString()) && !initFile.exists())
+                temporary.overwriteTargetFileWithTemporary();
+        }
+    }
     getSequencesDirectory().createDirectory();
     getModelsDirectory().createDirectory();
     loadDefaultInterfacePreferences();
     setSavedParameterState(parameters.copyState());
-    refreshUserSequences();
     for (auto& event : midiIncoming)
         event.store(0, std::memory_order_relaxed);
     for (auto& first : midiFirstValue)
@@ -414,7 +411,9 @@ void DuskAudioProcessor::restoreMidiMappingsFromState(juce::ValueTree& state)
         {
             const auto entry = mappings.getChild(i);
             if (!entry.hasType("Mapping")) continue;
-            const auto id = entry.getProperty("target").toString();
+            auto id = entry.getProperty("target").toString();
+            if (id == "sequencerWaveformAction") id = "sequencerWaveform";
+            if (id == "sequencerUserWaveformAction") id = "sequencerUserSequence";
             const auto ccText = entry.getProperty("cc").toString();
             if (id.isEmpty() || !isMidiLearnTarget(id) || ccText.isEmpty()
                 || ccText.length() > 3 || !ccText.containsOnly("0123456789")) continue;
@@ -552,7 +551,7 @@ void DuskAudioProcessor::timerCallback()
                     midiConsumed[cc] = latest;
                 else
                     // Preserve the existing behaviour for absolute controls.
-                    applyMidiLearnValue(midiMapping[cc], static_cast<int>(latest & 0x7f));
+                    dispatchMidiValue(midiMapping[cc], static_cast<int>(latest & 0x7f));
             }
         }
         for (std::size_t cc = 0; cc < midiIncoming.size(); ++cc)
@@ -571,11 +570,11 @@ void DuskAudioProcessor::timerCallback()
                 const int shift = dca::interfaceState::absoluteNudgeDelta(
                     before, static_cast<int>(event & 0x7f));
                 if (shift != 0)
-                    nudgeSequencerPattern(midiMapping[cc] == gateNudgeLearnId, shift);
+                    nudgeSequencerPattern(midiMapping[cc] == "sequencerGateNudge", shift, dusk::sequencer::bankForId(midiMapping[cc]));
                 continue;
             }
             if (midiMapping[cc].isEmpty()) continue;
-            applyMidiLearnValue(midiMapping[cc], static_cast<int>(event & 0x7f));
+            dispatchMidiValue(midiMapping[cc], static_cast<int>(event & 0x7f));
         }
     }
     if (mappingChanged) notifyMidiMappingChanged();
@@ -583,45 +582,116 @@ void DuskAudioProcessor::timerCallback()
 
 bool DuskAudioProcessor::isMidiLearnTarget(const juce::String& id) const
 {
-    for (const auto* colourId : colourIds)
-        if (id == colourId)
-            return false;
-    return id == waveformLearnId || id == userWaveformLearnId
-        || isSequencerNudge(id)
-        || parameters.getParameter(id) != nullptr;
+    if (dusk::sequencer::isTargetAssignmentId(id)) return false;
+    return dusk::sequencer::baseId(id) == "sequencerWaveform" || dusk::sequencer::baseId(id) == "sequencerUserSequence"
+        || isSequencerNudge(id) || parameters.getParameter(id) != nullptr;
 }
 
 // Called only on the message thread, by either the editor arrows or MIDI.
-void DuskAudioProcessor::nudgeSequencerPattern(bool gates, int displacement)
+void DuskAudioProcessor::nudgeSequencerPattern(bool gates, int displacement, int bank)
 {
     constexpr int count = dusk::sequencer::stepCount;
-    if (displacement % count == 0)
-        return;
-
+    if (displacement % count == 0) return;
     std::array<juce::RangedAudioParameter*, count> cells {};
     std::array<float, count> values {};
-    for (int step = 0; step < count; ++step)
+    for (int i = 0; i < count; ++i)
     {
-        const auto index = static_cast<std::size_t>(step);
-        cells[index] = parameters.getParameter(
-            gates ? dusk::sequencer::gateStepParameterId(step)
-                  : dusk::sequencer::stepParameterId(step));
-        if (cells[index] == nullptr)
-            return;
-        values[index] = cells[index]->convertFrom0to1(
-            cells[index]->getValue());
+        const auto index = static_cast<std::size_t>(i);
+        cells[index] = parameters.getParameter(gates
+            ? dusk::sequencer::gateStepParameterId(i)
+            : dusk::sequencer::stepParameterId(i, bank));
+        if (cells[index] == nullptr) return;
+        values[index] = cells[index]->convertFrom0to1(cells[index]->getValue());
     }
-
-    for (int step = 0; step < count; ++step)
+    for (int i = 0; i < count; ++i)
     {
-        auto* parameter = cells[static_cast<std::size_t>(step)];
+        auto* p = cells[static_cast<std::size_t>(i)];
         const auto source = static_cast<std::size_t>(
-            dca::interfaceState::nudgeSourceIndex(
-                step, displacement, count));
-        parameter->beginChangeGesture();
-        parameter->setValueNotifyingHost(
-            parameter->convertTo0to1(values[source]));
-        parameter->endChangeGesture();
+            dca::interfaceState::nudgeSourceIndex(i, displacement, count));
+        p->beginChangeGesture();
+        p->setValueNotifyingHost(p->convertTo0to1(values[source]));
+        p->endChangeGesture();
+    }
+}
+
+juce::Array<juce::File> DuskAudioProcessor::listUserSequences()
+{
+    juce::Array<juce::File> files;
+    getSequencesDirectory().findChildFiles(files, juce::File::findFiles, false, "*.duskseq");
+    std::sort(files.begin(), files.end(), [](const juce::File& a, const juce::File& b)
+    { return a.getFileNameWithoutExtension().compareNatural(b.getFileNameWithoutExtension(), true) < 0; });
+    return files;
+}
+
+void DuskAudioProcessor::selectWaveform(int index, bool force, int bank)
+{
+    const juce::ScopedLock lock(midiStateLock);
+    if (!juce::isPositiveAndBelow(index, 14) || (!force && selectedWaveforms[static_cast<size_t>(bank)] == index)) return;
+    const bool bipolar = parameters.getRawParameterValue(dusk::sequencer::bankId("sequencerBipolar", bank))->load() >= 0.5f;
+    const auto values = dusk::sequencer::makeWaveform(static_cast<dusk::sequencer::Waveform>(index), bipolar);
+    for (int step = 0; step < dusk::sequencer::stepCount; ++step)
+        if (auto* p = parameters.getParameter(dusk::sequencer::stepParameterId(step, bank)))
+        {
+            p->beginChangeGesture();
+            p->setValueNotifyingHost(p->convertTo0to1(values[static_cast<size_t>(step)]));
+            p->endChangeGesture();
+        }
+    selectedWaveforms[static_cast<size_t>(bank)] = index;
+    selectedUserSequences[static_cast<size_t>(bank)] = juce::File();
+    parameters.state.setProperty("waveform" + juce::String(bank + 1), index, nullptr);
+}
+
+bool DuskAudioProcessor::selectUserSequence(const juce::File& file, bool force, int bank)
+{
+    const juce::ScopedLock lock(midiStateLock);
+    if (!force && file == selectedUserSequences[static_cast<size_t>(bank)]) return true;
+    if (!file.existsAsFile() || file.getParentDirectory() != getSequencesDirectory()) return false;
+    const auto xml = juce::XmlDocument::parse(file);
+    if (xml == nullptr || !xml->hasTagName("DuskSequence")) return false;
+    const auto set = [this](const juce::String& id, double value)
+    {
+        if (auto* p = parameters.getParameter(id); p != nullptr && std::isfinite(value))
+        {
+            const auto& range = p->getNormalisableRange();
+            p->beginChangeGesture();
+            p->setValueNotifyingHost(p->convertTo0to1(juce::jlimit(range.start, range.end, static_cast<float>(value))));
+            p->endChangeGesture();
+        }
+    };
+    if (xml->hasAttribute("gateShort")) set("sequencerGateShortLength", xml->getDoubleAttribute("gateShort", 0.5));
+    if (xml->hasAttribute("gateLong")) set("sequencerGateLongLength", xml->getDoubleAttribute("gateLong", 0.9));
+    if (xml->hasAttribute("gateAttack")) set("sequencerGateAttack", xml->getDoubleAttribute("gateAttack", 2.0));
+    if (xml->hasAttribute("gateRelease")) set("sequencerGateRelease", xml->getDoubleAttribute("gateRelease", 2.0));
+    for (auto* stepElement : xml->getChildWithTagNameIterator("Step"))
+    {
+        const int step = stepElement->getIntAttribute("index", -1);
+        if (!juce::isPositiveAndBelow(step, dusk::sequencer::stepCount)) continue;
+        set(dusk::sequencer::stepParameterId(step, bank), stepElement->getDoubleAttribute("value", 1.0));
+        if (stepElement->hasAttribute("gate")) set(dusk::sequencer::gateStepParameterId(step), stepElement->getDoubleAttribute("gate", static_cast<int>(dusk::sequencer::GateStepMode::rest)));
+    }
+    selectedUserSequences[static_cast<size_t>(bank)] = file;
+    selectedWaveforms[static_cast<size_t>(bank)] = -1;
+    parameters.state.setProperty("waveform" + juce::String(bank + 1), -1, nullptr);
+    return true;
+}
+
+void DuskAudioProcessor::dispatchMidiValue(const juce::String& id, int value)
+{
+    if (dusk::sequencer::isTargetAssignmentId(id)) return;
+    const int bank = dusk::sequencer::bankForId(id);
+    const auto base = dusk::sequencer::baseId(id);
+    if (base == "sequencerWaveform") { selectWaveform(dca::interfaceState::ccIndex(value, 14), false, bank); return; }
+    if (base == "sequencerUserSequence")
+    {
+        const auto files = listUserSequences();
+        if (!files.isEmpty()) selectUserSequence(files[dca::interfaceState::ccIndex(value, files.size())], false, bank);
+        else selectedUserSequences[static_cast<size_t>(bank)] = juce::File();
+        return;
+    }
+    if (auto* p = parameters.getParameter(id))
+    {
+        const auto snapped = p->convertTo0to1(p->convertFrom0to1(static_cast<float>(value) / 127.0f));
+        if (p->getValue() != snapped) p->setValueNotifyingHost(snapped);
     }
 }
 
@@ -650,10 +720,12 @@ bool DuskAudioProcessor::swapFilterSettings()
     if (edits.empty())
         return false;
 
+    const juce::ScopedLock lock(midiStateLock);
+    for (int bank = 0; bank < dusk::sequencer::bankCount; ++bank)
     for (int slot = 0; slot < dusk::sequencer::targetSlotCount; ++slot)
     {
         auto* parameter = parameters.getParameter(
-            dusk::sequencer::targetParameterId(slot));
+            dusk::sequencer::targetParameterId(slot, bank));
         if (parameter == nullptr)
             return false;
         const int choice = juce::roundToInt(
@@ -681,6 +753,7 @@ bool DuskAudioProcessor::swapFilterSettings()
         edit.parameter->setValueNotifyingHost(edit.value);
         edit.parameter->endChangeGesture();
     }
+    updateHostDisplay(juce::AudioProcessorListener::ChangeDetails().withNonParameterStateChanged(true));
     return true;
 }
 
@@ -702,216 +775,24 @@ void DuskAudioProcessor::loadDefaultInterfacePreferences()
                 "=", false, false).trim().getIntValue());
     }
 
-    const auto xml = juce::XmlDocument::parse(
-        getSettingsDirectory().getChildFile("SequencerColour.xml"));
-    if (xml == nullptr || ! xml->hasTagName("SequencerColour"))
-        return;
-
-    std::array<float, 3> values {};
-    for (std::size_t index = 0; index < values.size(); ++index)
-    {
-        if (! xml->hasAttribute(colourIds[index]))
-            return;
-        const auto value = xml->getDoubleAttribute(colourIds[index]);
-        const auto minimum = index == 2 ? 0.2 : 0.0;
-        if (! std::isfinite(value) || value < minimum - 0.00001
-            || value > 1.0)
-            return;
-        values[index] = static_cast<float>(value);
-    }
-    for (std::size_t index = 0; index < values.size(); ++index)
-        defaultSequencerColour[index].store(values[index]);
-    hasDefaultSequencerColour.store(true);
-    applyDefaultSequencerColour();
 }
 
-bool DuskAudioProcessor::isSequencerColourLocked() const
+void DuskAudioProcessor::syncThemeVisualState()
 {
-    if (! hasDefaultSequencerColour.load())
-        return false;
-    for (std::size_t index = 0; index < colourIds.size(); ++index)
-        if (std::abs(parameters.getRawParameterValue(colourIds[index])->load()
-                     - defaultSequencerColour[index].load()) > 0.00049f)
-        {
-            colourLockSuppressed.store(false);
-            return false;
-        }
-    return ! colourLockSuppressed.load();
+    if (componentColours.themePercent)
+        parameters.state.setProperty("themePercent", *componentColours.themePercent, nullptr);
+    parameters.state.setProperty("hideBar", componentColours.hideBar ? 1 : 0, nullptr);
+    parameters.state.setProperty("themeFilePath", associatedThemeFile == juce::File()
+        ? juce::String() : associatedThemeFile.getFullPathName(), nullptr);
 }
 
-void DuskAudioProcessor::applyDefaultSequencerColour()
+void DuskAudioProcessor::stripInstanceProperties(juce::ValueTree& state)
 {
-    if (! hasDefaultSequencerColour.load())
-        return;
-    for (std::size_t index = 0; index < colourIds.size(); ++index)
-        setActual(parameters, colourIds[index],
-                  defaultSequencerColour[index].load());
-}
+    // Presets never carry instance-only UI state, even if externally edited.
+    state.removeProperty("editorZoomPercent", nullptr);
+    state.removeProperty("hideBar", nullptr);
+    state.removeProperty("themeFilePath", nullptr);
 
-bool DuskAudioProcessor::toggleSequencerColourLock()
-{
-    if (isSequencerColourLocked())
-    {
-        colourLockSuppressed.store(true);
-        return true;
-    }
-
-    std::array<float, 3> values {};
-    juce::XmlElement xml("SequencerColour");
-    for (std::size_t index = 0; index < values.size(); ++index)
-    {
-        values[index] = parameters.getRawParameterValue(
-            colourIds[index])->load();
-        xml.setAttribute(colourIds[index],
-                         static_cast<double>(values[index]));
-    }
-    const juce::TemporaryFile temporary(
-        getSettingsDirectory().getChildFile("SequencerColour.xml"));
-    if (! xml.writeTo(temporary.getFile())
-        || ! temporary.overwriteTargetFileWithTemporary())
-        return false;
-    for (std::size_t index = 0; index < values.size(); ++index)
-        defaultSequencerColour[index].store(values[index]);
-    hasDefaultSequencerColour.store(true);
-    colourLockSuppressed.store(false);
-    return true;
-}
-
-std::uint32_t DuskAudioProcessor::getSequenceSelectionRevision() noexcept
-{
-    if (resetSequenceSelection.exchange(false))
-    {
-        selectedWaveform = -1;
-        selectedUserSequence.clear();
-        ++sequenceSelectionRevision;
-    }
-    return sequenceSelectionRevision;
-}
-
-void DuskAudioProcessor::refreshUserSequences()
-{
-    (void)getSequenceSelectionRevision();
-    userSequenceRefreshTime = juce::Time::getMillisecondCounter();
-    juce::Array<juce::File> files;
-    getSequencesDirectory().findChildFiles(
-        files, juce::File::findFiles, false, "*.duskseq");
-    std::sort(files.begin(), files.end(),
-        [](const juce::File& left, const juce::File& right)
-        {
-            return left.getFileNameWithoutExtension().compareNatural(
-                       right.getFileNameWithoutExtension(), true) < 0;
-        });
-    if (userSequenceFiles != files)
-    {
-        userSequenceFiles = std::move(files);
-        ++sequenceSelectionRevision;
-    }
-    bool found = false;
-    for (const auto& file : userSequenceFiles)
-        if (file.getFullPathName() == selectedUserSequence)
-        {
-            found = true;
-            break;
-        }
-    if (! found && selectedUserSequence.isNotEmpty())
-    {
-        selectedUserSequence.clear();
-        ++sequenceSelectionRevision;
-    }
-}
-
-void DuskAudioProcessor::selectWaveform(int index)
-{
-    (void)getSequenceSelectionRevision();
-    constexpr int waveformCount = 14;
-    if (index < 0 || index >= waveformCount)
-        return;
-    const bool bipolar = parameters.getRawParameterValue(
-        "sequencerBipolar")->load() >= 0.5f;
-    const auto values = dusk::sequencer::makeWaveform(
-        static_cast<dusk::sequencer::Waveform>(index), bipolar);
-    for (int step = 0; step < dusk::sequencer::stepCount; ++step)
-        setActual(parameters, dusk::sequencer::stepParameterId(step),
-                  values[static_cast<std::size_t>(step)]);
-    selectedWaveform = index;
-    selectedUserSequence.clear();
-    ++sequenceSelectionRevision;
-}
-
-bool DuskAudioProcessor::selectUserSequence(int index)
-{
-    (void)getSequenceSelectionRevision();
-    if (! juce::isPositiveAndBelow(index, userSequenceFiles.size()))
-        return false;
-    const auto file = userSequenceFiles[index];
-    const auto xml = juce::XmlDocument::parse(file);
-    if (xml == nullptr || ! xml->hasTagName("DuskSequence"))
-        return false;
-    if (xml->hasAttribute("gateShort"))
-        setActual(parameters, "sequencerGateShortLength",
-                  static_cast<float>(xml->getDoubleAttribute(
-                      "gateShort", 0.5)));
-    if (xml->hasAttribute("gateLong"))
-        setActual(parameters, "sequencerGateLongLength",
-                  static_cast<float>(xml->getDoubleAttribute(
-                      "gateLong", 0.9)));
-    for (auto* stepElement : xml->getChildWithTagNameIterator("Step"))
-    {
-        const int step = stepElement->getIntAttribute("index", -1);
-        if (! juce::isPositiveAndBelow(step, dusk::sequencer::stepCount))
-            continue;
-        setActual(parameters, dusk::sequencer::stepParameterId(step),
-                  static_cast<float>(stepElement->getDoubleAttribute(
-                      "value", 1.0)));
-        if (stepElement->hasAttribute("gate"))
-            setActual(parameters, dusk::sequencer::gateStepParameterId(step),
-                      static_cast<float>(stepElement->getDoubleAttribute(
-                          "gate", static_cast<double>(static_cast<int>(
-                              dusk::sequencer::GateStepMode::rest)))));
-    }
-    selectedUserSequence = file.getFullPathName();
-    selectedWaveform = -1;
-    ++sequenceSelectionRevision;
-    return true;
-}
-
-void DuskAudioProcessor::applyMidiLearnValue(const juce::String& id,
-                                              int value)
-{
-    (void)getSequenceSelectionRevision();
-    value = juce::jlimit(0, 127, value);
-    if (id == waveformLearnId)
-    {
-        const int index = value * 14 / 128;
-        if (index != selectedWaveform)
-            selectWaveform(index);
-        return;
-    }
-    if (id == userWaveformLearnId)
-    {
-        if (juce::Time::getMillisecondCounter() - userSequenceRefreshTime
-                >= 1000u)
-            refreshUserSequences();
-        const int count = userSequenceFiles.size();
-        if (count == 0)
-            return;
-        const auto index = static_cast<int>(
-            static_cast<std::int64_t>(value) * count / 128);
-        if (userSequenceFiles[index].getFullPathName()
-                != selectedUserSequence)
-            selectUserSequence(index);
-        return;
-    }
-    if (auto* parameter = parameters.getParameter(id))
-    {
-        const float snapped = parameter->convertTo0to1(
-            parameter->convertFrom0to1(static_cast<float>(value) / 127.0f));
-        if (parameter->getValue() != snapped)
-            parameter->setValueNotifyingHost(snapped);
-        if (id == colourIds[0] || id == colourIds[1]
-            || id == colourIds[2])
-            (void)isSequencerColourLocked();
-    }
 }
 
 juce::File DuskAudioProcessor::getDataDirectory()
@@ -989,7 +870,14 @@ juce::Result DuskAudioProcessor::savePresetToFile(
     if (! parent.isDirectory() && parent.createDirectory().failed())
         return juce::Result::fail("The preset folder could not be created.");
 
+    const juce::ScopedLock lock(midiStateLock);
     auto state = parameters.copyState();
+    if (componentColours.themePercent)
+        state.setProperty("themePercent", *componentColours.themePercent, nullptr);
+    state.removeProperty("hideBar", nullptr);
+    state.removeProperty("themeFilePath", nullptr);
+    if (!validateSequencerTargetState(state))
+        return juce::Result::fail("Invalid sequencer targets: each parameter may be assigned only once.");
     state.setProperty("schemaVersion", stateSchemaVersion, nullptr);
     state.removeProperty("currentPresetPath", nullptr);
     const auto xml = state.createXml();
@@ -1004,6 +892,41 @@ juce::Result DuskAudioProcessor::savePresetToFile(
     parameters.state.setProperty(
         "currentPresetPath", presetFile.getFullPathName(), nullptr);
     setSavedParameterState(state);
+    return juce::Result::ok();
+}
+
+juce::Result DuskAudioProcessor::completeCompatibleState(juce::ValueTree& state, bool hostState)
+{
+    using namespace dusk::sequencer;
+    const int oldSchema = static_cast<int>(state.getProperty("schemaVersion", 0));
+    auto result = dca::presetState::complete(state, factoryParameterState, parameters,
+        stateSchemaVersion, bankCount, targetSlotCount, static_cast<int>(Waveform::sine),
+        [](int schema)
+        {
+            if (schema == stateSchemaVersion) return static_cast<int>(targets.size());
+            if (schema == 27) return 198;
+            return -1;
+        },
+        isTargetAssignmentId, targetParameterId, juce::Identifier("editorZoomPercent"), hostState);
+    if (result.failed()) return result;
+    // Dusk aliases share the same physical knob across architectures.
+    std::array<bool, targets.size() + 1> owned {};
+    for (int bank = 0; bank < bankCount; ++bank)
+        for (int slot = 0; slot < targetSlotCount; ++slot)
+            for (int i = 0; i < state.getNumChildren(); ++i)
+            {
+                auto field = state.getChild(i);
+                if (field.getProperty("id").toString() != targetParameterId(slot, bank)) continue;
+                const auto key = static_cast<size_t>(canonicalTargetChoice(static_cast<int>(field.getProperty("value"))));
+                if (key != 0 && owned[key])
+                {
+                    if (oldSchema == stateSchemaVersion)
+                        return juce::Result::fail("Duplicate Dusk knob-position assignment.");
+                    field.setProperty("value", 0, nullptr);
+                }
+                owned[key] = true;
+                break;
+            }
     return juce::Result::ok();
 }
 
@@ -1022,24 +945,42 @@ juce::Result DuskAudioProcessor::loadPresetFromFile(
     if (xml == nullptr || ! xml->hasTagName("DuskParameters"))
         return juce::Result::fail("This is not a Dusk preset.");
     auto restored = juce::ValueTree::fromXml(*xml);
-    if (static_cast<int>(restored.getProperty("schemaVersion", 0))
-        != stateSchemaVersion)
-        return juce::Result::fail(
-            "This preset does not use the current Dusk schema.");
+    double presetBlend = 0.0;
+    const bool hasPresetBlend = restored.hasProperty("themePercent");
+    if (hasPresetBlend && (!dca::presetState::number(restored.getProperty("themePercent"), presetBlend)
+                           || presetBlend < 0.0 || presetBlend > 100.0))
+        return juce::Result::fail("Invalid preset THEME position.");
+    if (const auto completed = completeCompatibleState(restored, false); completed.failed())
+        return completed;
 
-    const bool keepDefaultColour = isSequencerColourLocked();
+    if (!validateSequencerTargetState(restored))
+        return juce::Result::fail("Invalid sequencer targets: each parameter may be assigned only once.");
+
     restored.removeProperty("currentPresetPath", nullptr);
-    restored.removeProperty("editorZoomPercent", nullptr);
-    restored.removeProperty("colourLockSuppressed", nullptr);
     for (int i = restored.getNumChildren(); --i >= 0;)
         if (restored.getChild(i).hasType("MidiLearnMappings"))
             restored.removeChild(i, nullptr);
+    stripInstanceProperties(restored);
+    if (hasPresetBlend) restored.setProperty("themePercent", presetBlend, nullptr);
+    const juce::ScopedLock lock(midiStateLock);
+    if (hasPresetBlend)
+    {
+        componentColours.themePercent = presetBlend;
+        themeRevision.fetch_add(1, std::memory_order_relaxed);
+    }
+    // Older presets do not specify a blend: retain the live visual position.
+    if (componentColours.themePercent)
+        restored.setProperty("themePercent", *componentColours.themePercent, nullptr);
+    restored.setProperty("hideBar", componentColours.hideBar ? 1 : 0, nullptr);
+    restored.setProperty("themeFilePath", associatedThemeFile == juce::File()
+        ? juce::String() : associatedThemeFile.getFullPathName(), nullptr);
     setSavedParameterState(restored);
     parameters.replaceState(restored);
-    colourLockSuppressed.store(false);
-    if (keepDefaultColour)
-        applyDefaultSequencerColour();
-    resetSequenceSelection.store(true);
+    for (int bank = 0; bank < dusk::sequencer::bankCount; ++bank)
+    {
+        selectedWaveforms[static_cast<size_t>(bank)] = juce::jlimit(-1, 13, static_cast<int>(restored.getProperty("waveform" + juce::String(bank + 1), 4)));
+        selectedUserSequences[static_cast<size_t>(bank)] = juce::File();
+    }
     parameters.state.setProperty(
         "currentPresetPath", presetFile.getFullPathName(), nullptr);
     pendingProcessingReset.store(true, std::memory_order_release);
@@ -1088,6 +1029,15 @@ DuskAudioProcessor::createParameterLayout()
 
     const auto percentageAttributes = juce::AudioParameterFloatAttributes()
         .withLabel("%");
+    const auto targetPhaseAttributes = juce::AudioParameterFloatAttributes()
+        .withStringFromValueFunction([](float value, int)
+        {
+            return juce::String(juce::roundToInt(value * 360.0f)) + juce::String::fromUTF8("\xc2\xb0");
+        })
+        .withValueFromStringFunction([](const juce::String& text)
+        {
+            return text.getFloatValue() / 360.0f;
+        });
     const auto sequencerDepthOffsetAttributes = juce::AudioParameterFloatAttributes()
         .withStringFromValueFunction([](float value, int)
         {
@@ -1834,84 +1784,86 @@ DuskAudioProcessor::createParameterLayout()
     layout.push_back(std::make_unique<APB>(
         juce::ParameterID(ParameterIds::bypass, 1), "Bypass", false));
 
-    layout.push_back(std::make_unique<APB>(
-        juce::ParameterID("sequencerEnabled", 1), "Sequencer Enabled", true));
-    layout.push_back(std::make_unique<APB>(
-        juce::ParameterID("sequencerHostSync", 1), "Sequencer Host Sync", true));
-    layout.push_back(std::make_unique<APC>(
-        juce::ParameterID("sequencerRate", 1), "Sequencer Rate",
-        juce::StringArray { "1/128", "1/64T", "1/64", "1/32T", "1/32",
-            "1/16T", "1/16", "1/8T", "1/8", "1/4T", "1/4", "1/2T",
-            "1/2", "1/1" }, 6));
-    layout.push_back(std::make_unique<API>(
-        juce::ParameterID("sequencerStart", 1), "Sequencer Start", 1,
-        dusk::sequencer::stepCount - 1, 1));
-    layout.push_back(std::make_unique<API>(
-        juce::ParameterID("sequencerEnd", 1), "Sequencer End", 2,
-        dusk::sequencer::stepCount, dusk::sequencer::stepCount));
-    layout.push_back(std::make_unique<APB>(
-        juce::ParameterID("sequencerRangeLink", 1),
-        "Sequencer Range Link", false));
-    layout.push_back(std::make_unique<APC>(
-        juce::ParameterID("sequencerDirection", 1), "Sequencer Direction",
-        juce::StringArray { "Loop", "Bounce", "Reverse", "Played", "Random", "Once" },
-        0));
-    layout.push_back(std::make_unique<APB>(
-        juce::ParameterID("sequencerBipolar", 1), "Sequencer Bipolar", false));
-    layout.push_back(std::make_unique<APB>(
-        juce::ParameterID("sequencerUnipolarNegative", 1),
-        "Sequencer Unipolar Negative", false));
-    layout.push_back(std::make_unique<APF>(
-        juce::ParameterID("sequencerAttack", 1), "Sequencer Attack",
-        juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), 0.0f,
-        targetDepthAttributes));
-    layout.push_back(std::make_unique<APF>(
-        juce::ParameterID("sequencerRelease", 1), "Sequencer Release",
-        juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), 0.0f,
-        targetDepthAttributes));
-    layout.push_back(std::make_unique<APF>(
-        juce::ParameterID("sequencerPeak", 1), "Sequencer Depth",
-        juce::NormalisableRange<float>(-1.0f, 1.0f, 0.001f), 0.0f,
-        sequencerDepthOffsetAttributes));
-    layout.push_back(std::make_unique<APF>(
-        juce::ParameterID("sequencerMove", 1), "Sequencer Offset",
-        juce::NormalisableRange<float>(-1.0f, 1.0f, 0.001f), 0.0f,
-        sequencerDepthOffsetAttributes));
-    layout.push_back(std::make_unique<APF>(
-        juce::ParameterID("sequencerHue", 1), "Sequencer Hue",
-        juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), 0.5f));
-    layout.push_back(std::make_unique<APF>(
-        juce::ParameterID("sequencerSaturation", 1), "Sequencer Saturation",
-        juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), 0.5f));
-    layout.push_back(std::make_unique<APF>(
-        juce::ParameterID("sequencerLuminance", 1), "Sequencer Luminance",
-        juce::NormalisableRange<float>(0.2f, 1.0f, 0.001f), 0.5f));
-
-    for (int step = 0; step < dusk::sequencer::stepCount; ++step)
-        layout.push_back(std::make_unique<APF>(
-            juce::ParameterID(dusk::sequencer::stepParameterId(step), 1),
-            "Sequencer Step " + juce::String(step + 1),
-            juce::NormalisableRange<float>(0.0f, 1.0f, 0.0001f), 1.0f));
-
-    juce::StringArray targetNames { "None" };
-    for (size_t target = 0; target < dusk::sequencer::targets.size(); ++target)
-        targetNames.add(dusk::sequencer::targetName(
-            static_cast<int>(target) + 1));
-    for (int slot = 0; slot < dusk::sequencer::targetSlotCount; ++slot)
+    layout.push_back(std::make_unique<APB>(juce::ParameterID("sequencerMasterEnabled", 1), "Sequencer Master Enabled", true));
+    const auto defaultSteps = dusk::sequencer::makeWaveform(dusk::sequencer::Waveform::sine, false);
+    for (int bank = 0; bank < dusk::sequencer::bankCount; ++bank)
     {
-        layout.push_back(std::make_unique<APC>(
-            juce::ParameterID(dusk::sequencer::targetParameterId(slot), 1),
-            "Sequencer Target " + juce::String(slot + 1), targetNames, 0));
+        const auto bankName = "SEQ " + juce::String(bank + 1);
         layout.push_back(std::make_unique<APB>(
-            juce::ParameterID(
-                dusk::sequencer::targetEnabledParameterId(slot), 1),
-            "Sequencer Target " + juce::String(slot + 1) + " Enabled", true));
+            juce::ParameterID(dusk::sequencer::bankId("sequencerEnabled", bank), 1), bankName + " Enabled", bank == 0));
+        layout.push_back(std::make_unique<APB>(
+            juce::ParameterID(dusk::sequencer::bankId("sequencerHostSync", bank), 1), bankName + " Host Sync", true));
+        layout.push_back(std::make_unique<APC>(
+            juce::ParameterID(dusk::sequencer::bankId("sequencerRate", bank), 1), bankName + " Rate",
+            juce::StringArray { "1/128", "1/64T", "1/64", "1/32T", "1/32",
+                "1/16T", "1/16", "1/8T", "1/8", "1/4T", "1/4", "1/2T",
+                "1/2", "1/1" }, 6));
+        layout.push_back(std::make_unique<API>(
+            juce::ParameterID(dusk::sequencer::bankId("sequencerStart", bank), 1), bankName + " Start", 1,
+            dusk::sequencer::stepCount - 1, 1));
+        layout.push_back(std::make_unique<API>(
+            juce::ParameterID(dusk::sequencer::bankId("sequencerEnd", bank), 1), bankName + " End", 2,
+            dusk::sequencer::stepCount, dusk::sequencer::stepCount));
+        layout.push_back(std::make_unique<APB>(
+            juce::ParameterID(dusk::sequencer::bankId("sequencerRangeLink", bank), 1),
+            bankName + " Range Link", false));
+        layout.push_back(std::make_unique<APC>(
+            juce::ParameterID(dusk::sequencer::bankId("sequencerDirection", bank), 1), bankName + " Direction",
+            juce::StringArray { "Forward", "Bounce", "Reverse", "Played", "Random", "Once" },
+            0));
+        layout.push_back(std::make_unique<APB>(
+            juce::ParameterID(dusk::sequencer::bankId("sequencerBipolar", bank), 1), bankName + " Bipolar", false));
+        layout.push_back(std::make_unique<APB>(
+            juce::ParameterID(dusk::sequencer::bankId("sequencerUnipolarNegative", bank), 1),
+            bankName + " Unipolar Negative", false));
         layout.push_back(std::make_unique<APF>(
-            juce::ParameterID(
-                dusk::sequencer::targetDepthParameterId(slot), 1),
-            "Sequencer Target " + juce::String(slot + 1) + " Depth",
-            juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), 1.0f,
+            juce::ParameterID(dusk::sequencer::bankId("sequencerAttack", bank), 1), bankName + " Attack",
+            juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), 0.0f,
             targetDepthAttributes));
+        layout.push_back(std::make_unique<APF>(
+            juce::ParameterID(dusk::sequencer::bankId("sequencerRelease", bank), 1), bankName + " Release",
+            juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), 0.0f,
+            targetDepthAttributes));
+        layout.push_back(std::make_unique<APF>(
+            juce::ParameterID(dusk::sequencer::bankId("sequencerPeak", bank), 1), bankName + " Depth",
+            juce::NormalisableRange<float>(-1.0f, 1.0f, 0.001f), 0.0f,
+            sequencerDepthOffsetAttributes));
+        layout.push_back(std::make_unique<APF>(
+            juce::ParameterID(dusk::sequencer::bankId("sequencerMove", bank), 1), bankName + " Offset",
+            juce::NormalisableRange<float>(-1.0f, 1.0f, 0.001f), 0.0f,
+            sequencerDepthOffsetAttributes));
+        for (int step = 0; step < dusk::sequencer::stepCount; ++step)
+            layout.push_back(std::make_unique<APF>(
+                juce::ParameterID(dusk::sequencer::stepParameterId(step, bank), 1),
+                bankName + " Step " + juce::String(step + 1),
+                juce::NormalisableRange<float>(0.0f, 1.0f, 0.0001f), defaultSteps[static_cast<size_t>(step)]));
+
+        juce::StringArray targetNames { "None" };
+        for (size_t choice = 1; choice <= dusk::sequencer::targets.size(); ++choice)
+            targetNames.add(dusk::sequencer::targetName(static_cast<int>(choice)));
+        for (int slot = 0; slot < dusk::sequencer::targetSlotCount; ++slot)
+        {
+            layout.push_back(std::make_unique<APC>(
+                juce::ParameterID(dusk::sequencer::targetParameterId(slot, bank), 1),
+                bankName + " Target " + juce::String(slot + 1), targetNames, 0,
+                juce::AudioParameterChoiceAttributes().withAutomatable(false)));
+            layout.push_back(std::make_unique<APB>(
+                juce::ParameterID(
+                    dusk::sequencer::targetEnabledParameterId(slot, bank), 1),
+                bankName + " Target " + juce::String(slot + 1) + " Enabled", true));
+            layout.push_back(std::make_unique<APF>(
+                juce::ParameterID(
+                    dusk::sequencer::targetDepthParameterId(slot, bank), 1),
+                bankName + " Target " + juce::String(slot + 1) + " Depth",
+                juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), 1.0f,
+                targetDepthAttributes));
+            layout.push_back(std::make_unique<APF>(
+                juce::ParameterID(dusk::sequencer::targetPhaseParameterId(slot, bank), 1),
+                bankName + " Target " + juce::String(slot + 1) + " Phase",
+                juce::NormalisableRange<float>(0.0f, 1.0f, 1.0f / 360.0f), 0.0f,
+                targetPhaseAttributes));
+        }
+
     }
 
     layout.push_back(std::make_unique<APF>(
@@ -1933,6 +1885,15 @@ DuskAudioProcessor::createParameterLayout()
     layout.push_back(std::make_unique<APC>(
         juce::ParameterID("sequencerGateMode", 1), "Sequencer Gate Mode",
         juce::StringArray { "Input", "Effect", "Output", "Off" }, 0));
+
+    const auto gateTimeAttributes = juce::AudioParameterFloatAttributes()
+        .withLabel("ms")
+        .withStringFromValueFunction([](float value, int) { return juce::String(value, 1) + " ms"; })
+        .withValueFromStringFunction([](const juce::String& text) { return text.getFloatValue(); });
+    for (const auto* id : { "sequencerGateAttack", "sequencerGateRelease" })
+        layout.push_back(std::make_unique<APF>(juce::ParameterID(id, 1),
+            juce::String(id) == "sequencerGateAttack" ? "Gate Attack" : "Gate Release",
+            juce::NormalisableRange<float>(1.0f, 100.0f, 0.1f), 2.0f, gateTimeAttributes));
 
     const auto addModalParameters = [&](int filterIndex)
     {
@@ -2544,39 +2505,47 @@ void DuskAudioProcessor::bindParameterPointers()
     raw.mix = bind(ParameterIds::mix);
     raw.output = bind(ParameterIds::output);
     raw.bypass = bind(ParameterIds::bypass);
-    raw.sequencerEnabled = bind("sequencerEnabled");
-    raw.sequencerHostSync = bind("sequencerHostSync");
-    raw.sequencerRate = bind("sequencerRate");
-    raw.sequencerStart = bind("sequencerStart");
-    raw.sequencerEnd = bind("sequencerEnd");
-    raw.sequencerDirection = bind("sequencerDirection");
-    raw.sequencerBipolar = bind("sequencerBipolar");
-    raw.sequencerUnipolarNegative = bind("sequencerUnipolarNegative");
-    raw.sequencerAttack = bind("sequencerAttack");
-    raw.sequencerRelease = bind("sequencerRelease");
-    raw.sequencerPeak = bind("sequencerPeak");
-    raw.sequencerMove = bind("sequencerMove");
+    masterSequencerEnabled = bind("sequencerMasterEnabled");
+    for (int bank = 0; bank < dusk::sequencer::bankCount; ++bank)
+    {
+        auto& bankRaw = bank == 0 ? raw : extraBanks[static_cast<size_t>(bank - 1)];
+        bankRaw.sequencerEnabled = bind(dusk::sequencer::bankId("sequencerEnabled", bank));
+        bankRaw.sequencerHostSync = bind(dusk::sequencer::bankId("sequencerHostSync", bank));
+        bankRaw.sequencerRate = bind(dusk::sequencer::bankId("sequencerRate", bank));
+        bankRaw.sequencerStart = bind(dusk::sequencer::bankId("sequencerStart", bank));
+        bankRaw.sequencerEnd = bind(dusk::sequencer::bankId("sequencerEnd", bank));
+        bankRaw.sequencerDirection = bind(dusk::sequencer::bankId("sequencerDirection", bank));
+        bankRaw.sequencerBipolar = bind(dusk::sequencer::bankId("sequencerBipolar", bank));
+        bankRaw.sequencerUnipolarNegative = bind(dusk::sequencer::bankId("sequencerUnipolarNegative", bank));
+        bankRaw.sequencerAttack = bind(dusk::sequencer::bankId("sequencerAttack", bank));
+        bankRaw.sequencerRelease = bind(dusk::sequencer::bankId("sequencerRelease", bank));
+        bankRaw.sequencerPeak = bind(dusk::sequencer::bankId("sequencerPeak", bank));
+        bankRaw.sequencerMove = bind(dusk::sequencer::bankId("sequencerMove", bank));
+        for (int step = 0; step < dusk::sequencer::stepCount; ++step)
+        {
+            const auto index = static_cast<size_t>(step);
+            bankRaw.sequencerSteps[index] = bind(
+                dusk::sequencer::stepParameterId(step, bank));
+        }
+        for (int slot = 0; slot < dusk::sequencer::targetSlotCount; ++slot)
+        {
+            const auto index = static_cast<size_t>(slot);
+            bankRaw.sequencerTargets[index] = bind(
+                dusk::sequencer::targetParameterId(slot, bank));
+            bankRaw.sequencerTargetEnabled[index] = bind(
+                dusk::sequencer::targetEnabledParameterId(slot, bank));
+            bankRaw.sequencerTargetDepth[index] = bind(
+                dusk::sequencer::targetDepthParameterId(slot, bank));
+            bankRaw.sequencerTargetPhase[index] = bind(dusk::sequencer::targetPhaseParameterId(slot, bank));
+        }
+    }
     raw.sequencerGateShortLength = bind("sequencerGateShortLength");
     raw.sequencerGateLongLength = bind("sequencerGateLongLength");
+    raw.sequencerGateAttack = bind("sequencerGateAttack");
+    raw.sequencerGateRelease = bind("sequencerGateRelease");
     raw.sequencerGateMode = bind("sequencerGateMode");
     for (int step = 0; step < dusk::sequencer::stepCount; ++step)
-    {
-        const auto index = static_cast<size_t>(step);
-        raw.sequencerSteps[index] = bind(
-            dusk::sequencer::stepParameterId(step));
-        raw.sequencerGateSteps[index] = bind(
-            dusk::sequencer::gateStepParameterId(step));
-    }
-    for (int slot = 0; slot < dusk::sequencer::targetSlotCount; ++slot)
-    {
-        const auto index = static_cast<size_t>(slot);
-        raw.sequencerTargets[index] = bind(
-            dusk::sequencer::targetParameterId(slot));
-        raw.sequencerTargetEnabled[index] = bind(
-            dusk::sequencer::targetEnabledParameterId(slot));
-        raw.sequencerTargetDepth[index] = bind(
-            dusk::sequencer::targetDepthParameterId(slot));
-    }
+        raw.sequencerGateSteps[static_cast<size_t>(step)] = bind(dusk::sequencer::gateStepParameterId(step));
     for (size_t target = 0; target < dusk::sequencer::targets.size(); ++target)
         sequencerTargetParameters[target] = parameters.getParameter(
             dusk::sequencer::targets[target].parameterId);
@@ -2589,75 +2558,168 @@ float DuskAudioProcessor::load(const std::atomic<float>* value) noexcept
     return std::isfinite(loaded) ? loaded : 0.0f;
 }
 
+dusk::sequencer::TargetLayout DuskAudioProcessor::sequencerTargetLayout() const noexcept
+{
+    dusk::sequencer::TargetLayout layout;
+    for (int bank = 0; bank < dusk::sequencer::bankCount; ++bank)
+    {
+        const auto& bankRaw = bankPointers(bank);
+        for (size_t slot = 0; slot < bankRaw.sequencerTargets.size(); ++slot)
+            layout.choices[static_cast<size_t>(bank)][slot] = juce::roundToInt(load(bankRaw.sequencerTargets[slot]));
+    }
+    return layout;
+}
+
+bool DuskAudioProcessor::validateSequencerTargetState(const juce::ValueTree& state)
+{
+    using namespace dusk::sequencer;
+    TargetLayout layout;
+    for (int bank = 0; bank < bankCount; ++bank)
+        for (int slot = 0; slot < targetSlotCount; ++slot)
+        {
+            const auto id = targetParameterId(slot, bank);
+            int matches = 0;
+            for (int i = 0; i < state.getNumChildren(); ++i)
+            {
+                const auto child = state.getChild(i);
+                if (child.getProperty("id").toString() != id) continue;
+                if (++matches != 1 || !child.hasProperty("value")) return false;
+                const auto valueText = child.getProperty("value").toString();
+                const auto* begin = valueText.toRawUTF8();
+                const auto* end = begin + valueText.getNumBytesAsUTF8();
+                double value = 0.0;
+                const auto parsed = std::from_chars(begin, end, value);
+                if (parsed.ec != std::errc{} || parsed.ptr != end || !std::isfinite(value) || value < 0.0
+                    || value > static_cast<double>(targets.size()) || std::floor(value) != value) return false;
+                layout.choices[static_cast<size_t>(bank)][static_cast<size_t>(slot)] = static_cast<int>(value);
+            }
+            if (matches != 1) return false;
+        }
+    return layout.valid();
+}
+
+int DuskAudioProcessor::assignedSequencerBank(int targetChoice) const noexcept
+{
+    if (!dusk::sequencer::TargetLayout::validChoice(targetChoice)) return -1;
+    // Label colour follows ownership, not enabled state.
+    for (int bank = 0; bank < dusk::sequencer::bankCount; ++bank)
+        for (auto* choice : bankPointers(bank).sequencerTargets)
+            if (dusk::sequencer::targetChoicesSharePosition(juce::roundToInt(load(choice)), targetChoice)) return bank;
+    return -1;
+}
+
+dca::targetOwnership::DropPlan DuskAudioProcessor::planSequencerTargetDrop(int choice, int bank) const noexcept
+{
+    return sequencerTargetLayout().plan(choice, bank);
+}
+
+void DuskAudioProcessor::setSequencerTargetValue(const juce::String& id, float value)
+{
+    if (auto* parameter = parameters.getParameter(id))
+    {
+        const auto normalised = parameter->convertTo0to1(value);
+        if (parameter->getValue() == normalised) return;
+        parameter->beginChangeGesture();
+        parameter->setValueNotifyingHost(normalised);
+        parameter->endChangeGesture();
+    }
+}
+
+bool DuskAudioProcessor::commitSequencerTargetDrop(int choice, int bank, dca::targetOwnership::Location expectedOwner)
+{
+    using namespace dusk::sequencer;
+    using dca::targetOwnership::DropKind;
+    {
+        const juce::ScopedLock lock(midiStateLock);
+        // Recheck ownership and capacity after the asynchronous confirmation.
+        const auto plan = sequencerTargetLayout().plan(choice, bank);
+        if (!(plan.source == expectedOwner)) return false;
+        if (plan.kind == DropKind::unchanged) return true;
+        if (plan.kind != DropKind::add && plan.kind != DropKind::move) return false;
+        const int slot = plan.destination.slot;
+        if (plan.kind == DropKind::move)
+        {
+            const auto& source = bankPointers(plan.source.bank);
+            const auto index = static_cast<size_t>(plan.source.slot);
+            const auto depth = load(source.sequencerTargetDepth[index]);
+            const auto phase = load(source.sequencerTargetPhase[index]);
+            const auto enabled = load(source.sequencerTargetEnabled[index]);
+            // Clear source before publishing destination; no duplicate exists during the edit.
+            setSequencerTargetValue(targetParameterId(plan.source.slot, plan.source.bank), 0.0f);
+            setSequencerTargetValue(targetDepthParameterId(slot, bank), depth);
+            setSequencerTargetValue(targetPhaseParameterId(slot, bank), phase);
+            setSequencerTargetValue(targetEnabledParameterId(slot, bank), enabled);
+        }
+        else
+        {
+            setSequencerTargetValue(targetPhaseParameterId(slot, bank), 0.0f);
+            setSequencerTargetValue(targetEnabledParameterId(slot, bank), 1.0f);
+        }
+        setSequencerTargetValue(targetParameterId(slot, bank), static_cast<float>(choice));
+    }
+    updateHostDisplay(juce::AudioProcessorListener::ChangeDetails().withNonParameterStateChanged(true));
+    return true;
+}
+
+void DuskAudioProcessor::removeSequencerTarget(int bank, int slot)
+{
+    using namespace dusk::sequencer;
+    if (!juce::isPositiveAndBelow(bank, bankCount) || !juce::isPositiveAndBelow(slot, targetSlotCount)) return;
+    {
+        const juce::ScopedLock lock(midiStateLock);
+        setSequencerTargetValue(targetParameterId(slot, bank), 0.0f);
+    }
+    updateHostDisplay(juce::AudioProcessorListener::ChangeDetails().withNonParameterStateChanged(true));
+}
+
+void DuskAudioProcessor::randomiseSequencerTargets(int bank)
+{
+    using namespace dusk::sequencer;
+    if (!juce::isPositiveAndBelow(bank, bankCount)) return;
+    {
+        const juce::ScopedLock lock(midiStateLock);
+        const auto layout = sequencerTargetLayout();
+        if (!layout.valid()) return;
+        juce::Random random;
+        const auto replacement = layout.randomBank(bank, [&random](int count) { return random.nextInt(count); });
+        // Clear the whole edited bank before reassigning, so slot permutations cannot duplicate targets.
+        for (int slot = 0; slot < targetSlotCount; ++slot)
+            setSequencerTargetValue(targetParameterId(slot, bank), 0.0f);
+        for (int slot = 0; slot < targetSlotCount; ++slot)
+        {
+            setSequencerTargetValue(targetEnabledParameterId(slot, bank), random.nextBool() ? 1.0f : 0.0f);
+            setSequencerTargetValue(targetDepthParameterId(slot, bank), random.nextFloat());
+            setSequencerTargetValue(targetParameterId(slot, bank), static_cast<float>(replacement[static_cast<size_t>(slot)]));
+        }
+    }
+    updateHostDisplay(juce::AudioProcessorListener::ChangeDetails().withNonParameterStateChanged(true));
+}
+
 bool DuskAudioProcessor::isSequencerTargetAssigned(int targetChoice) const noexcept
+{ return assignedSequencerBank(targetChoice) >= 0; }
+float DuskAudioProcessor::applySequencerFrames(int targetChoice, float baseValue,
+    const std::array<dusk::sequencer::ModulationFrame, dusk::sequencer::bankCount>& frames) const noexcept
 {
-    if (targetChoice <= 0)
-        return false;
-    for (size_t slot = 0; slot < raw.sequencerTargets.size(); ++slot)
-        if (load(raw.sequencerTargetEnabled[slot]) >= 0.5f
-            && dusk::sequencer::targetChoicesSharePosition(
-                static_cast<int>(std::lround(
-                    load(raw.sequencerTargets[slot]))),
-                targetChoice))
-            return true;
-    return false;
+    if (targetChoice <= 0 || targetChoice > static_cast<int>(sequencerTargetParameters.size())) return baseValue;
+    auto* parameter = sequencerTargetParameters[static_cast<size_t>(targetChoice - 1)];
+    if (parameter == nullptr) return baseValue;
+    const int frameChoice = dusk::sequencer::canonicalTargetChoice(targetChoice);
+    bool assigned = false;
+    for (const auto& frame : frames) assigned = assigned || frame[static_cast<size_t>(frameChoice)].assigned;
+    auto& animated = sequencerAnimatedNormalised[static_cast<size_t>(targetChoice - 1)];
+    if (!assigned) { animated.store(-1.0f, std::memory_order_relaxed); return baseValue; }
+    const float base = juce::jlimit(0.0f, 1.0f, parameter->convertTo0to1(baseValue));
+    const float value = dusk::sequencer::combineModulation(base, frames, frameChoice);
+    animated.store(value, std::memory_order_relaxed);
+    return parameter->convertFrom0to1(value);
 }
-
-float DuskAudioProcessor::sequencerModulatedValue(
-    int targetChoice, float baseValue, float canonicalSequenceValue,
-    bool bipolar, bool unipolarNegative, float targetDepth) const noexcept
-{
-    if (targetDepth < 0.0f)
-        return baseValue;
-    auto* parameter =
-        sequencerTargetParameters[static_cast<size_t>(targetChoice - 1)];
-    if (parameter == nullptr)
-        return baseValue;
-
-    canonicalSequenceValue = dusk::sequencer::applyTargetDepth(
-        canonicalSequenceValue, bipolar, targetDepth);
-    const float baseNormalised = juce::jlimit(
-        0.0f, 1.0f, parameter->convertTo0to1(baseValue));
-    float modulatedNormalised = baseNormalised;
-    if (bipolar)
-    {
-        const float deviation = 2.0f * canonicalSequenceValue - 1.0f;
-        const float radius = juce::jmin(
-            baseNormalised, 1.0f - baseNormalised);
-        modulatedNormalised = baseNormalised + deviation * radius;
-    }
-    else
-    {
-        const float amount = juce::jlimit(
-            0.0f, 1.0f, 2.0f * canonicalSequenceValue - 1.0f);
-        modulatedNormalised = unipolarNegative
-            ? baseNormalised - amount * baseNormalised
-            : baseNormalised + amount * (1.0f - baseNormalised);
-    }
-    modulatedNormalised = juce::jlimit(
-        0.0f, 1.0f, modulatedNormalised);
-    sequencerAnimatedNormalised[static_cast<size_t>(targetChoice - 1)].store(
-        modulatedNormalised, std::memory_order_relaxed);
-    return parameter->convertFrom0to1(modulatedNormalised);
-}
-
-std::optional<float> DuskAudioProcessor::getSequencerAnimatedNormalised(
-    const juce::String& parameterId) const noexcept
+std::optional<float> DuskAudioProcessor::getSequencerAnimatedNormalised(const juce::String& parameterId) const noexcept
 {
     const int choice = dusk::sequencer::targetChoiceForParameter(parameterId);
-    if (choice <= 0
-        || choice > static_cast<int>(sequencerAnimatedNormalised.size())
-        || load(raw.bypass) >= 0.5f
-        || load(raw.sequencerEnabled) < 0.5f
-        || (juce::roundToInt(load(raw.sequencerDirection))
-                == static_cast<int>(dusk::sequencer::Direction::once)
-            && activeSequencerStep.load(std::memory_order_relaxed) < 0)
-        || ! isSequencerTargetAssigned(choice))
-        return std::nullopt;
-    const float value = sequencerAnimatedNormalised[
-        static_cast<size_t>(choice - 1)].load(std::memory_order_relaxed);
-    if (! std::isfinite(value) || value < 0.0f)
-        return std::nullopt;
+    if (choice <= 0 || choice > static_cast<int>(sequencerAnimatedNormalised.size())
+        || load(raw.bypass) >= 0.5f || load(masterSequencerEnabled) < 0.5f || !isSequencerTargetAssigned(choice)) return std::nullopt;
+    const float value = sequencerAnimatedNormalised[static_cast<size_t>(choice - 1)].load(std::memory_order_relaxed);
+    if (!std::isfinite(value) || value < 0.0f) return std::nullopt;
     return juce::jlimit(0.0f, 1.0f, value);
 }
 
@@ -3317,17 +3379,16 @@ void DuskAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
     resetSmoother(outputGainValue,
         juce::Decibels::decibelsToGain(load(raw.output)));
     resetSmoother(bypassValue, load(raw.bypass) >= 0.5f ? 1.0f : 0.0f);
-    sequencerFreePhase = 0.0;
-    sequencerHeldNotes = 0;
-    sequencerOnceRunning = false;
-    previousSequencerCanonical = 1.0f;
-    sequencerGateGain = 1.0f;
+    bankClocks = {};
+    previousFrames = {};
+    sequencerGateEnvelopes.reset();
+    sequencerDisplaySteps.store(0, std::memory_order_relaxed);
 }
 
 void DuskAudioProcessor::releaseResources()
 {
     resetProcessingState();
-    activeSequencerStep.store(-1, std::memory_order_relaxed);
+    sequencerDisplaySteps.store(0, std::memory_order_relaxed);
 }
 
 void DuskAudioProcessor::resetFilterState() noexcept
@@ -4679,191 +4740,212 @@ void DuskAudioProcessor::processBlock(
     if (pendingProcessingReset.exchange(false, std::memory_order_acq_rel))
         resetProcessingState();
 
-    const bool sequenceEnabled = load(raw.sequencerEnabled) >= 0.5f;
-    const bool hostSync = load(raw.sequencerHostSync) >= 0.5f;
-    const auto direction = static_cast<dusk::sequencer::Direction>(
-        juce::jlimit(0, 5, static_cast<int>(std::lround(
-            load(raw.sequencerDirection)))));
-
-    juce::Optional<juce::AudioPlayHead::PositionInfo> hostPosition;
-    if (sequenceEnabled && hostSync
-        && direction != dusk::sequencer::Direction::played)
-        if (auto* playhead = getPlayHead())
-            hostPosition = playhead->getPosition();
-    double bpm = 120.0;
-    if (hostPosition.hasValue())
-        if (const auto hostBpm = hostPosition->getBpm())
-            if (std::isfinite(*hostBpm) && *hostBpm > 0.0)
-                bpm = juce::jlimit(10.0, 1000.0, *hostBpm);
-
-    const bool onceMode = direction == dusk::sequencer::Direction::once;
-    int onceTriggerOffset = 0;
-    bool phraseTriggered = false;
-    if (! sequenceEnabled || ! onceMode)
-        sequencerOnceRunning = false;
-    if (sequenceEnabled && onceMode)
+    using namespace dusk::sequencer;
+    const bool masterEnabled = load(masterSequencerEnabled) >= 0.5f;
+    const int gateMode = juce::jlimit(
+        0, 3, juce::roundToInt(load(raw.sequencerGateMode)));
+    const bool gateEnabled = gateMode != 3;
+    struct GateClock { bool enabled = false, once = false, running = false; double phase = 0.0, increment = 0.0; int length = 32, first = 0, last = 31; Direction direction = Direction::loop; } gateClock;
+    std::array<int, bankCount> displaySteps { -1, -1, -1 };
+    // Snapshot all slot choices once per block, including disabled banks/targets.
+    // Even if a host writes a structural choice directly, only one owner may modulate.
+    const auto targetLayout = masterEnabled ? sequencerTargetLayout() : TargetLayout {};
+    const auto owners = targetLayout.owners();
+    auto priorFrames = previousFrames;
+    for (int bank = 0; bank < bankCount; ++bank)
+        if (!masterEnabled || load(bankPointers(bank).sequencerEnabled) < 0.5f) priorFrames[static_cast<size_t>(bank)] = {};
+    // Discard a previous-block modulation sample if its target has moved or been removed.
+    for (int bank = 0; bank < bankCount; ++bank)
+        for (size_t choice = 1; choice < owners.size(); ++choice)
+            if (priorFrames[static_cast<size_t>(bank)][choice].assigned && owners[choice].bank != bank)
+                priorFrames[static_cast<size_t>(bank)][choice] = {};
+    std::array<ModulationFrame, bankCount> frames {};
+    for (int bank = 0; bank < bankCount; ++bank)
     {
-        for (const auto metadata : midi)
-            if (metadata.getMessage().isNoteOn())
-            {
-                phraseTriggered = true;
-                onceTriggerOffset = juce::jlimit(0, sampleCount - 1, metadata.samplePosition);
-            }
-        if (phraseTriggered)
+        const auto& bankRaw = bankPointers(bank);
+        auto& clock = bankClocks[static_cast<size_t>(bank)];
+        const bool sequenceEnabled = masterEnabled && load(bankRaw.sequencerEnabled) >= 0.5f;
+        // Bank 1 supplies the shared Gate clock even with modulation disabled.
+        const bool clockEnabled = sequenceEnabled || (bank == 0 && gateEnabled);
+        if (!clockEnabled)
         {
-            sequencerOnceRunning = true;
-            previousSequencerCanonical = 0.5f;
+            clock.heldNotes = 0; clock.onceRunning = false;
+            continue;
         }
-    }
-    if (sequenceEnabled && direction == dusk::sequencer::Direction::played)
-    {
-        for (const auto metadata : midi)
+        const bool hostSync = load(bankRaw.sequencerHostSync) >= 0.5f;
+        const auto direction = static_cast<dusk::sequencer::Direction>(
+            juce::jlimit(0, 5, static_cast<int>(std::lround(
+                load(bankRaw.sequencerDirection)))));
+
+        juce::Optional<juce::AudioPlayHead::PositionInfo> hostPosition;
+        if (clockEnabled && hostSync
+            && direction != dusk::sequencer::Direction::played)
+            if (auto* playhead = getPlayHead())
+                hostPosition = playhead->getPosition();
+        double bpm = 120.0;
+        if (hostPosition.hasValue())
+            if (const auto hostBpm = hostPosition->getBpm())
+                if (std::isfinite(*hostBpm) && *hostBpm > 0.0)
+                    bpm = juce::jlimit(10.0, 1000.0, *hostBpm);
+
+        const bool onceMode = direction == dusk::sequencer::Direction::once;
+        int onceTriggerOffset = 0;
+        bool phraseTriggered = false;
+        if (! onceMode)
+            clock.onceRunning = false;
+        if (clockEnabled && onceMode)
         {
-            const auto message = metadata.getMessage();
-            if (message.isNoteOn())
-            {
-                if (sequencerHeldNotes == 0)
+            for (const auto metadata : midi)
+                if (metadata.getMessage().isNoteOn())
+                {
                     phraseTriggered = true;
-                ++sequencerHeldNotes;
-            }
-            else if (message.isNoteOff())
-                sequencerHeldNotes = juce::jmax(0, sequencerHeldNotes - 1);
-            else if (message.isAllNotesOff() || message.isAllSoundOff())
-                sequencerHeldNotes = 0;
-        }
-    }
-    else
-        sequencerHeldNotes = 0;
-
-    std::array<float, dusk::sequencer::stepCount> steps {};
-    float sequenceMinimum = 1.0f;
-    float sequenceMaximum = 0.0f;
-    for (int step = 0; step < dusk::sequencer::stepCount; ++step)
-    {
-        const auto index = static_cast<size_t>(step);
-        steps[index] = juce::jlimit(
-            0.0f, 1.0f, load(raw.sequencerSteps[index]));
-        sequenceMinimum = juce::jmin(sequenceMinimum, steps[index]);
-        sequenceMaximum = juce::jmax(sequenceMaximum, steps[index]);
-    }
-    const bool bipolar = load(raw.sequencerBipolar) >= 0.5f;
-    const bool unipolarNegative = ! bipolar
-        && load(raw.sequencerUnipolarNegative) >= 0.5f;
-    // Position-based assignments share one depth across architectures.
-    // Take a block snapshot in slot order so the first enabled match wins.
-    constexpr auto choiceCount = dusk::sequencer::targets.size();
-    const auto targetKey = [](int choice) -> size_t
-    {
-        const int group = dusk::sequencer::targetPositionGroup(choice);
-        return group == dusk::sequencer::noTargetPosition
-            ? static_cast<size_t>(choice)
-            : dusk::sequencer::targets.size() + static_cast<size_t>(group);
-    };
-    std::array<float, choiceCount + dusk::sequencer::targetPositionGroupCount>
-        targetDepths;
-    targetDepths.fill(-1.0f);
-    const bool sequenceModulating = sequenceEnabled && (! onceMode || sequencerOnceRunning);
-    if (sequenceModulating)
-    {
-        for (size_t slot = 0; slot < raw.sequencerTargets.size(); ++slot)
-        {
-            const int choice = static_cast<int>(std::lround(
-                load(raw.sequencerTargets[slot])));
-            if (choice <= 0 || choice > static_cast<int>(choiceCount)
-                || load(raw.sequencerTargetEnabled[slot]) < 0.5f)
-                continue;
-            auto& depth = targetDepths[targetKey(choice)];
-            if (depth < 0.0f)
-                depth = juce::jlimit(
-                    0.0f, 1.0f, load(raw.sequencerTargetDepth[slot]));
-        }
-    }
-    const auto modulate = [this, bipolar, unipolarNegative, &targetDepths,
-                           &targetKey](int target,
-                                       const std::atomic<float>* parameter,
-                                       float canonicalValue)
-    {
-        return sequencerModulatedValue(target, load(parameter), canonicalValue,
-            bipolar, unipolarNegative, targetDepths[targetKey(target)]);
-    };
-    const auto modulatedPrevious = [this, &modulate](
-        int target, const std::atomic<float>* parameter)
-    {
-        return modulate(target, parameter, previousSequencerCanonical);
-    };
-    const float peak = juce::jlimit(-1.0f, 1.0f, modulatedPrevious(
-        dusk::sequencer::sequencerDepthTargetChoice, raw.sequencerPeak));
-    const float move = juce::jlimit(-1.0f, 1.0f, modulatedPrevious(
-        dusk::sequencer::sequencerOffsetTargetChoice, raw.sequencerMove));
-    if (sequenceEnabled
-        && (std::abs(peak) > 0.000001f || std::abs(move) > 0.000001f))
-        for (auto& value : steps)
-            value = dusk::sequencer::applyDepthOffset(
-                value, sequenceMinimum, sequenceMaximum,
-                peak, move, bipolar);
-
-    const int rate = juce::jlimit(
-        0, dusk::sequencer::rateChoiceCount - 1,
-        static_cast<int>(std::lround(load(raw.sequencerRate))));
-    const double beatsPerStep = dusk::sequencer::beatsForRate(rate);
-    const double phaseIncrement = bpm / (
-        60.0 * beatsPerStep * currentSampleRate);
-    if (phraseTriggered)
-        sequencerFreePhase = onceMode ? -static_cast<double>(onceTriggerOffset) * phaseIncrement : 0.0;
-    double gatePhaseAtBlockStart = sequencerFreePhase;
-    double sequencePhase = sequencerFreePhase
-        + 0.5 * static_cast<double>(sampleCount) * phaseIncrement;
-    if (sequenceEnabled && hostSync
-        && direction != dusk::sequencer::Direction::played && ! onceMode
-        && hostPosition.hasValue())
-        if (const auto ppq = hostPosition->getPpqPosition())
-            if (std::isfinite(*ppq))
+                    onceTriggerOffset = juce::jlimit(0, sampleCount - 1, metadata.samplePosition);
+                }
+            if (phraseTriggered)
             {
-                sequencePhase = *ppq / beatsPerStep;
-                gatePhaseAtBlockStart = sequencePhase;
+                clock.onceRunning = true;
             }
-    if (sequenceModulating)
-        sequencerFreePhase += static_cast<double>(sampleCount) * phaseIncrement;
-    if (! onceMode && sequencerFreePhase > 1048576.0)
-        sequencerFreePhase = std::fmod(
-            sequencerFreePhase,
-            static_cast<double>(dusk::sequencer::stepCount * 8));
+        }
+        if (clockEnabled && direction == dusk::sequencer::Direction::played)
+        {
+            for (const auto metadata : midi)
+            {
+                const auto message = metadata.getMessage();
+                if (message.isNoteOn())
+                {
+                    if (clock.heldNotes == 0)
+                        phraseTriggered = true;
+                    ++clock.heldNotes;
+                }
+                else if (message.isNoteOff())
+                    clock.heldNotes = juce::jmax(0, clock.heldNotes - 1);
+                else if (message.isAllNotesOff() || message.isAllSoundOff())
+                    clock.heldNotes = 0;
+            }
+        }
+        else
+            clock.heldNotes = 0;
 
-    const int firstStep = juce::jlimit(
-        1, dusk::sequencer::stepCount - 1,
-        static_cast<int>(std::lround(modulatedPrevious(
-            dusk::sequencer::sequencerStartTargetChoice,
-            raw.sequencerStart)))) - 1;
-    const int lastStep = juce::jlimit(
-        firstStep + 2, dusk::sequencer::stepCount,
-        static_cast<int>(std::lround(modulatedPrevious(
-            dusk::sequencer::sequencerEndTargetChoice,
-            raw.sequencerEnd)))) - 1;
-    const float attack = juce::jlimit(0.0f, 1.0f, modulatedPrevious(
-        dusk::sequencer::sequencerAttackTargetChoice, raw.sequencerAttack));
-    const float release = juce::jlimit(0.0f, 1.0f, modulatedPrevious(
-        dusk::sequencer::sequencerReleaseTargetChoice,
-        raw.sequencerRelease));
-    const int onceLength = lastStep - firstStep + 1;
-    const bool onceBlockRunning = onceMode && sequencerOnceRunning;
-    const bool sequenceActive = sequenceEnabled && (! onceMode ||
-        (onceBlockRunning && dusk::sequencer::oncePhaseActive(sequencePhase, onceLength)));
-    if (onceBlockRunning && sequencerFreePhase >= onceLength)
-        sequencerOnceRunning = false;
-    int activeStep = -1;
-    float canonical = onceMode ? 0.5f : 1.0f;
-    if (sequenceActive)
-        canonical = dusk::sequencer::evaluate(
-            steps, sequencePhase, firstStep, lastStep, direction,
-            attack, release, &activeStep);
-    previousSequencerCanonical = canonical;
-    activeSequencerStep.store(activeStep, std::memory_order_relaxed);
+        std::array<float, dusk::sequencer::stepCount> steps {};
+        const bool bipolar = sequenceEnabled && load(bankRaw.sequencerBipolar) >= 0.5f;
+        const bool unipolarNegative = sequenceEnabled && ! bipolar
+            && load(bankRaw.sequencerUnipolarNegative) >= 0.5f;
+        const bool sequenceModulating = sequenceEnabled && (! onceMode || clock.onceRunning);
+        const auto modulatedPrevious = [this, bank, sequenceModulating, &priorFrames](int target, const std::atomic<float>* parameter)
+        {
+            const float base = load(parameter);
+            return sequenceModulating ? applySequencerFrames(dusk::sequencer::bankControlChoice(target, bank), base, priorFrames) : base;
+        };
+        if (sequenceEnabled)
+        {
+            float sequenceMinimum = 1.0f;
+            float sequenceMaximum = 0.0f;
+            for (int step = 0; step < dusk::sequencer::stepCount; ++step)
+            {
+                const auto index = static_cast<size_t>(step);
+                steps[index] = juce::jlimit(
+                    0.0f, 1.0f, load(bankRaw.sequencerSteps[index]));
+                sequenceMinimum = juce::jmin(sequenceMinimum, steps[index]);
+                sequenceMaximum = juce::jmax(sequenceMaximum, steps[index]);
+            }
+            const float peak = juce::jlimit(-1.0f, 1.0f, modulatedPrevious(
+                dusk::sequencer::sequencerDepthTargetChoice, bankRaw.sequencerPeak));
+            const float move = juce::jlimit(-1.0f, 1.0f, modulatedPrevious(
+                dusk::sequencer::sequencerOffsetTargetChoice, bankRaw.sequencerMove));
+            if (std::abs(peak) > 0.000001f || std::abs(move) > 0.000001f)
+                for (auto& value : steps)
+                    value = dusk::sequencer::applyDepthOffset(
+                        value, sequenceMinimum, sequenceMaximum,
+                        peak, move, bipolar);
+        }
 
-    const auto sequenced = [&modulate, canonical, sequenceActive](
-        int target, const std::atomic<float>* parameter)
+        const int rate = juce::jlimit(
+            0, dusk::sequencer::rateChoiceCount - 1,
+            static_cast<int>(std::lround(load(bankRaw.sequencerRate))));
+        const double beatsPerStep = dusk::sequencer::beatsForRate(rate);
+        const double phaseIncrement = bpm / (
+            60.0 * beatsPerStep * currentSampleRate);
+        if (phraseTriggered)
+            clock.freePhase = onceMode ? -static_cast<double>(onceTriggerOffset) * phaseIncrement : 0.0;
+        double clockPhaseAtBlockStart = clock.freePhase;
+        double sequencePhase = clock.freePhase
+            + 0.5 * static_cast<double>(sampleCount) * phaseIncrement;
+        if (clockEnabled && hostSync
+            && direction != dusk::sequencer::Direction::played && ! onceMode
+            && hostPosition.hasValue())
+            if (const auto ppq = hostPosition->getPpqPosition())
+                if (std::isfinite(*ppq))
+                {
+                    sequencePhase = *ppq / beatsPerStep;
+                    clockPhaseAtBlockStart = sequencePhase;
+                }
+        if (clockEnabled && (! onceMode || clock.onceRunning))
+            clock.freePhase += static_cast<double>(sampleCount) * phaseIncrement;
+        if (! onceMode && clock.freePhase > 1048576.0)
+            clock.freePhase = std::fmod(
+                clock.freePhase,
+                static_cast<double>(dusk::sequencer::stepCount * 8));
+
+        const int firstStep = juce::jlimit(
+            1, dusk::sequencer::stepCount - 1,
+            static_cast<int>(std::lround(modulatedPrevious(
+                dusk::sequencer::sequencerStartTargetChoice,
+                bankRaw.sequencerStart)))) - 1;
+        const int lastStep = juce::jlimit(
+            firstStep + 2, dusk::sequencer::stepCount,
+            static_cast<int>(std::lround(modulatedPrevious(
+                dusk::sequencer::sequencerEndTargetChoice,
+                bankRaw.sequencerEnd)))) - 1;
+        const float attack = juce::jlimit(0.0f, 1.0f, modulatedPrevious(
+            dusk::sequencer::sequencerAttackTargetChoice, bankRaw.sequencerAttack));
+        const float release = juce::jlimit(0.0f, 1.0f, modulatedPrevious(
+            dusk::sequencer::sequencerReleaseTargetChoice,
+            bankRaw.sequencerRelease));
+        const int onceLength = lastStep - firstStep + 1;
+        const bool onceBlockRunning = onceMode && clock.onceRunning;
+        const bool sequenceActive = sequenceEnabled && (! onceMode ||
+            (onceBlockRunning && dusk::sequencer::oncePhaseActive(sequencePhase, onceLength)));
+        if (onceBlockRunning && clock.freePhase >= onceLength)
+            clock.onceRunning = false;
+        float canonical = onceMode ? 0.5f : 1.0f;
+        if (sequenceActive)
+            canonical = dusk::sequencer::evaluate(steps, sequencePhase, firstStep, lastStep, direction, attack, release);
+        auto& frame = frames[static_cast<size_t>(bank)];
+        if (sequenceActive)
+            for (size_t slot = 0; slot < bankRaw.sequencerTargets.size(); ++slot)
+            {
+                if (load(bankRaw.sequencerTargetEnabled[slot]) < 0.5f) continue;
+                const int choice = targetLayout.choices[static_cast<size_t>(bank)][slot];
+                if (!TargetLayout::validChoice(choice)) continue;
+                if (!(owners[static_cast<size_t>(choice)] == dca::targetOwnership::Location { bank, static_cast<int>(slot) })) continue;
+                auto& destination = frame[static_cast<size_t>(canonicalTargetChoice(choice))];
+                if (destination.assigned) continue;
+                float value = canonical;
+                const float phase = load(bankRaw.sequencerTargetPhase[slot]);
+                if (phase > 0.0f && phase < 1.0f)
+                    value = dusk::sequencer::evaluate(steps, dusk::sequencer::phaseWithTargetOffset(sequencePhase, onceLength, direction, phase), firstStep, lastStep, direction, attack, release);
+                destination = { value, load(bankRaw.sequencerTargetDepth[slot]), true, bipolar, unipolarNegative };
+            }
+        // Display every bank at the final sample, like Gate, independently of
+        // the block-rate modulation evaluation. Each bank retains its own clock.
+        const double displayPhase = clockPhaseAtBlockStart
+            + static_cast<double>(sampleCount - 1) * phaseIncrement;
+        displaySteps[static_cast<size_t>(bank)] = sequenceEnabled && (! onceMode || (onceBlockRunning
+            && dusk::sequencer::oncePhaseActive(displayPhase, onceLength)))
+            ? firstStep + dusk::sequencer::positionForPhase(displayPhase, onceLength, direction).current
+            : -1;
+        if (bank == 0)
+            gateClock = { gateEnabled, onceMode, onceBlockRunning, clockPhaseAtBlockStart, phaseIncrement, onceLength, firstStep, lastStep, direction };
+    }
+    previousFrames = frames;
+    for (size_t target = 1; target <= sequencerAnimatedNormalised.size(); ++target)
     {
-        return sequenceActive ? modulate(target, parameter, canonical) : load(parameter);
-    };
+        bool assigned = false;
+        for (const auto& frame : frames) assigned = assigned || frame[static_cast<size_t>(canonicalTargetChoice(static_cast<int>(target)))].assigned;
+        if (!assigned) sequencerAnimatedNormalised[target - 1].store(-1.0f, std::memory_order_relaxed);
+    }
+    const auto sequenced = [this, &frames](int target, const std::atomic<float>* parameter)
+    { return applySequencerFrames(target, load(parameter), frames); };
     driveValue[0].setTargetValue(juce::jlimit(
         0.0f, 1.0f, sequenced(
             dusk::sequencer::filter1DriveTargetChoice,
@@ -5698,40 +5780,37 @@ void DuskAudioProcessor::processBlock(
 
     if (load(raw.bypass) >= 0.5f
         && ! bypassValue.isSmoothing()
-        && bypassValue.getCurrentValue() >= 0.999999f)
+        && bypassValue.getCurrentValue() >= 0.999999f
+        && !gateEnabled && sequencerGateEnvelopes.open())
+    {
+        std::uint32_t displaySnapshot = 0;
+        for (int bank = 0; bank < bankCount; ++bank)
+            displaySnapshot |= static_cast<std::uint32_t>(displaySteps[static_cast<size_t>(bank)] + 1) << (6 * bank);
+        sequencerDisplaySteps.store(displaySnapshot, std::memory_order_relaxed);
         return;
+    }
 
     std::array<dusk::sequencer::GateStepMode,
                dusk::sequencer::stepCount> gateSteps {};
-    for (int step = 0; step < dusk::sequencer::stepCount; ++step)
-        gateSteps[static_cast<size_t>(step)] =
-            dusk::sequencer::gateStepModeFromChoice(
-                load(raw.sequencerGateSteps[static_cast<size_t>(step)]));
+    if (gateEnabled)
+        for (int step = 0; step < dusk::sequencer::stepCount; ++step)
+            gateSteps[static_cast<size_t>(step)] =
+                dusk::sequencer::gateStepModeFromChoice(
+                    load(raw.sequencerGateSteps[static_cast<size_t>(step)]));
     const float shortLength = juce::jlimit(0.10f, 0.60f, sequenced(
         dusk::sequencer::sequencerGateShortTargetChoice,
         raw.sequencerGateShortLength));
     const float longLength = juce::jlimit(0.65f, 0.95f, sequenced(
         dusk::sequencer::sequencerGateLongTargetChoice,
         raw.sequencerGateLongLength));
-    const int gateMode = juce::jlimit(
-        0, 3, juce::roundToInt(load(raw.sequencerGateMode)));
-    bool gateFollowsPhase = sequenceEnabled && gateMode != 3;
-    float blockGateTarget = 1.0f;
-    if (gateFollowsPhase && ! onceMode)
-    {
-        using GateStep = dusk::sequencer::GateStepMode;
-        const auto first = gateSteps.begin() + firstStep;
-        if ((*first == GateStep::off || *first == GateStep::rest)
-            && std::all_of(first + 1, gateSteps.begin() + lastStep + 1,
-                           [first](GateStep step) { return step == *first; }))
-        {
-            blockGateTarget = dusk::sequencer::gateStepTarget(
-                *first, 0.0f, shortLength, longLength);
-            gateFollowsPhase = false;
-        }
-    }
-    const float gateSmoothing = 1.0f - std::exp(
-        -1.0f / static_cast<float>(0.002 * currentSampleRate));
+    const bool gateProcessing = gateEnabled || !sequencerGateEnvelopes.open();
+    const double gateAttack = gateProcessing ? dusk::sequencer::gateSmoothingCoefficient(
+        juce::jlimit(1.0f, 100.0f, sequenced(dusk::sequencer::sequencerGateAttackTargetChoice,
+            raw.sequencerGateAttack)), currentSampleRate) : 0.0f;
+    const double gateRelease = gateProcessing ? dusk::sequencer::gateSmoothingCoefficient(
+        juce::jlimit(1.0f, 100.0f, sequenced(dusk::sequencer::sequencerGateReleaseTargetChoice,
+            raw.sequencerGateRelease)), currentSampleRate) : 0.0f;
+    int gateActiveStep = -1;
 
     // Only the selected architecture (and the outgoing architecture during
     // its short crossfade) can be heard. Advance every other architecture's
@@ -5933,26 +6012,30 @@ void DuskAudioProcessor::processBlock(
     {
         const float dryL = left[sample];
         const float dryR = right != nullptr ? right[sample] : dryL;
-        float gateTarget = blockGateTarget;
-        if (gateFollowsPhase && (! onceMode || (onceBlockRunning
-            && dusk::sequencer::oncePhaseActive(gatePhaseAtBlockStart
-                + static_cast<double>(sample) * phaseIncrement, onceLength))))
+        float gateTarget = 1.0f;
+        if (gateEnabled)
         {
-            const auto position = dusk::sequencer::positionForPhase(
-                gatePhaseAtBlockStart
-                    + static_cast<double>(sample) * phaseIncrement,
-                lastStep - firstStep + 1, direction);
-            gateTarget = dusk::sequencer::gateStepTarget(
-                gateSteps[static_cast<size_t>(firstStep + position.current)],
-                position.fraction, shortLength, longLength);
+            gateActiveStep = -1;
+            if (gateClock.enabled && (! gateClock.once || (gateClock.running
+                && dusk::sequencer::oncePhaseActive(gateClock.phase
+                    + static_cast<double>(sample) * gateClock.increment, gateClock.length))))
+            {
+                const auto position = dusk::sequencer::positionForPhase(
+                    gateClock.phase
+                        + static_cast<double>(sample) * gateClock.increment,
+                    gateClock.last - gateClock.first + 1, gateClock.direction);
+                gateActiveStep = gateClock.first + position.current;
+                gateTarget = dusk::sequencer::gateStepTarget(
+                    gateSteps[static_cast<size_t>(gateActiveStep)],
+                    position.fraction, shortLength, longLength);
+            }
         }
-        sequencerGateGain += gateSmoothing
-            * (gateTarget - sequencerGateGain);
-        sequencerGateGain = juce::jlimit(
-            0.0f, 1.0f, sequencerGateGain);
+        const auto gateGains = gateProcessing
+            ? sequencerGateEnvelopes.advance(gateMode, gateTarget, gateAttack, gateRelease)
+            : std::array<float, 3> { 1.0f, 1.0f, 1.0f };
 
-        const float effectInputL = dryL;
-        const float effectInputR = dryR;
+        float effectInputL = dryL * gateGains[0];
+        float effectInputR = dryR * gateGains[0];
         for (size_t i = 0; i < numMovingControls; ++i)
             movingControls[i]->getNextValue();
         for (size_t i = 0; i < numMovingFrequencies; ++i)
@@ -6001,23 +6084,14 @@ void DuskAudioProcessor::processBlock(
         };
         float wetL = routeSample(effectInputL, 0);
         float wetR = routeSample(effectInputR, 1);
-        if (gateMode == 1)
-        {
-            wetL *= sequencerGateGain;
-            wetR *= sequencerGateGain;
-        }
+        wetL *= gateGains[1];
+        wetR *= gateGains[1];
         const float mix = mixValue.getNextValue();
         const float gain = outputGainValue.getNextValue();
-        const float dryGate = gateMode == 0 ? sequencerGateGain : 1.0f;
-        float processedL = gain * (dryL * dryGate * (1.0f - mix)
-                                 + wetL * mix);
-        float processedR = gain * (dryR * dryGate * (1.0f - mix)
-                                 + wetR * mix);
-        if (gateMode == 2)
-        {
-            processedL *= sequencerGateGain;
-            processedR *= sequencerGateGain;
-        }
+        float processedL = gain * (dryL * (1.0f - mix) + wetL * mix);
+        float processedR = gain * (dryR * (1.0f - mix) + wetR * mix);
+        processedL *= gateGains[2];
+        processedR *= gateGains[2];
         const float bypass = bypassValue.getNextValue();
         left[sample] = sanitiseSample(
             processedL + (dryL - processedL) * bypass, 64.0f);
@@ -6025,6 +6099,11 @@ void DuskAudioProcessor::processBlock(
             right[sample] = sanitiseSample(
                 processedR + (dryR - processedR) * bypass, 64.0f);
     }
+    // Publish one coherent display snapshot after the final audio sample.
+    std::uint32_t displaySnapshot = static_cast<std::uint32_t>(gateActiveStep + 1) << 18;
+    for (int bank = 0; bank < bankCount; ++bank)
+        displaySnapshot |= static_cast<std::uint32_t>(displaySteps[static_cast<size_t>(bank)] + 1) << (6 * bank);
+    sequencerDisplaySteps.store(displaySnapshot, std::memory_order_relaxed);
     for (int engine = 0; engine < filterEngineCount; ++engine)
     {
         const auto index = static_cast<size_t>(engine);
@@ -6042,11 +6121,8 @@ void DuskAudioProcessor::getStateInformation(juce::MemoryBlock& destination)
 {
     const juce::ScopedLock lock(midiStateLock);
     auto state = parameters.copyState();
-    state.setProperty("editorZoomPercent", getEditorZoomPercent(), nullptr);
-    (void)isSequencerColourLocked();
-    state.setProperty("colourLockSuppressed",
-                      colourLockSuppressed.load(), nullptr);
     state.setProperty("schemaVersion", stateSchemaVersion, nullptr);
+    state.setProperty("editorZoomPercent", getEditorZoomPercent(), nullptr);
     writeMidiMappingsToState(state);
     if (const auto xml = state.createXml())
         copyXmlToBinary(*xml, destination);
@@ -6058,22 +6134,48 @@ void DuskAudioProcessor::setStateInformation(const void* data, int size)
     if (xml == nullptr || ! xml->hasTagName("DuskParameters"))
         return;
     auto state = juce::ValueTree::fromXml(*xml);
-    if (static_cast<int>(state.getProperty("schemaVersion", 0))
-        != stateSchemaVersion)
+    double savedBlend = 0.0;
+    const bool hasBlend = state.hasProperty("themePercent");
+    if (hasBlend && (!dca::presetState::number(state.getProperty("themePercent"), savedBlend)
+                     || savedBlend < 0.0 || savedBlend > 100.0)) return;
+    const auto barText = state.getProperty("hideBar", juce::String()).toString();
+    const bool hasBar = state.hasProperty("hideBar");
+    if (hasBar && barText != "0" && barText != "1") return;
+    const auto selectedTheme = state.getProperty("themeFilePath", juce::String()).toString();
+    if (selectedTheme.length() > 2048) return;
+    if (completeCompatibleState(state, true).failed())
         return;
+    if (!validateSequencerTargetState(state)) return;
     const juce::ScopedLock lock(midiStateLock);
+    if (selectedTheme.isNotEmpty())
+    {
+        duskTheme::Palette loaded;
+        const juce::File file(selectedTheme);
+        if (duskTheme::readTheme(file, loaded))
+        {
+            componentColours = loaded;
+            associatedThemeFile = file;
+        }
+    }
+    else associatedThemeFile = juce::File();
+    if (hasBar) componentColours.hideBar = barText == "1";
+    if (hasBlend) componentColours.themePercent = savedBlend;
+    themeRevision.fetch_add(1, std::memory_order_relaxed);
     restoreMidiMappingsFromState(state);
-    if (state.hasProperty("editorZoomPercent"))
-        setEditorZoomPercent(static_cast<int>(
-            state.getProperty("editorZoomPercent")));
+    setEditorZoomPercent(static_cast<int>(state.getProperty("editorZoomPercent", getEditorZoomPercent())));
     state.removeProperty("editorZoomPercent", nullptr);
-    const bool suppressColourLock = static_cast<bool>(
-        state.getProperty("colourLockSuppressed", false));
-    state.removeProperty("colourLockSuppressed", nullptr);
+    if (componentColours.themePercent)
+        state.setProperty("themePercent", *componentColours.themePercent, nullptr);
+    state.setProperty("hideBar", componentColours.hideBar ? 1 : 0, nullptr);
+    state.setProperty("themeFilePath", associatedThemeFile == juce::File()
+        ? juce::String() : associatedThemeFile.getFullPathName(), nullptr);
     setSavedParameterState(state);
     parameters.replaceState(state);
-    colourLockSuppressed.store(suppressColourLock);
-    resetSequenceSelection.store(true);
+    for (int bank = 0; bank < dusk::sequencer::bankCount; ++bank)
+    {
+        selectedWaveforms[static_cast<size_t>(bank)] = juce::jlimit(-1, 13, static_cast<int>(state.getProperty("waveform" + juce::String(bank + 1), 4)));
+        selectedUserSequences[static_cast<size_t>(bank)] = juce::File();
+    }
     pendingProcessingReset.store(true, std::memory_order_release);
 }
 

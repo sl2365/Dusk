@@ -144,12 +144,11 @@ private:
                 return;
             lastWheelDirection = direction;
             lastWheelTimeMs = now;
-            const int selected = getSelectedItemIndex();
-            const int current = selected >= 0 ? selected
-                : (direction > 0 ? -1 : getNumItems());
-            const int next = juce::jlimit(
-                0, getNumItems() - 1, current + direction);
-            if (next != selected)
+            const int current = getSelectedItemIndex();
+            const int next = current < 0
+                ? (direction > 0 ? 0 : getNumItems() - 1)
+                : juce::jlimit(0, getNumItems() - 1, current + direction);
+            if (next != getSelectedItemIndex())
                 setSelectedItemIndex(next, juce::sendNotificationSync);
         }
     private:
@@ -259,9 +258,13 @@ private:
         {
             return *componentPalette;
         }
+        void drawLabel(juce::Graphics&, juce::Label&) override;
+        void drawComboBoxTextWhenNothingSelected(juce::Graphics&, juce::ComboBox&, juce::Label&) override;
         juce::Label* createSliderTextBox(juce::Slider&) override;
         juce::Font getPopupMenuFont() override;
         juce::Font getComboBoxFont(juce::ComboBox&) override;
+        void drawComboBox(juce::Graphics&, int, int, bool, int, int, int, int, juce::ComboBox&) override;
+        void positionComboBoxText(juce::ComboBox&, juce::Label&) override;
         void drawRotarySlider(juce::Graphics&, int, int, int, int,
                               float, float, float, juce::Slider&) override;
         void drawLinearSlider(juce::Graphics&, int, int, int, int,
@@ -500,6 +503,7 @@ private:
     Dial* themeDial = nullptr;
     Dial* browserMixDial = nullptr;
     std::unique_ptr<juce::Drawable> logoDrawable;
+    juce::Image backgroundImage;
     juce::ToggleButton logoMenuButton;
     bool zoomMenuOpen = false;
     juce::Label versionLabel;
@@ -595,7 +599,8 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> sequencerPowerAttachment;
     juce::ToggleButton filter1ModelMenuButton { "..." };
     juce::ToggleButton filter2ModelMenuButton { "..." };
-    std::unique_ptr<SequencerPanel> sequencerPanel;
+    std::array<std::unique_ptr<SequencerPanel>, dusk::sequencer::bankCount> sequencerPanels;
+    SequencerPanel* sequencerPanel = nullptr;
     std::unique_ptr<MidiLearnOverlay> midiLearnOverlay;
     std::unique_ptr<FolderTreeItem> presetFolderRoot;
     std::unique_ptr<juce::FileChooser> presetFileChooser;
@@ -696,6 +701,7 @@ private:
     bool zoomTrackingReady = false;
     int observedEditorWidth = designWidth;
     double observedThemeValue = 100.0;
+    unsigned observedThemeRevision = 0;
     int stableSettingsTicks = 0;
     bool settingsDirty = false;
     bool restoringLockedMix = false;

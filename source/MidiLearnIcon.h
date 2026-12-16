@@ -2,18 +2,16 @@
 
 // Vector MIDI socket: designed for the 26 px shared toolbar button.
 // No raster resampling, cached images or process-lifetime graphics objects.
-namespace dusk::artwork
-{
-inline void drawMidiLearnIcon(juce::Graphics& g,
-                              juce::Rectangle<float> bounds,
+namespace dusk::artwork {
+inline void drawMidiLearnIcon(juce::Graphics& g, juce::Rectangle<float> bounds,
                               juce::Colour colour)
 {
     const auto centre = bounds.getCentre();
-    const float scale = juce::jmin(bounds.getWidth(), bounds.getHeight())
-                      / 26.0f;
+    const float scale = juce::jmin(bounds.getWidth(), bounds.getHeight()) / 26.0f;
     if (scale <= 0.0f)
         return;
 
+    // Continuous outer ring with the characteristic top keyway.
     juce::Path socket;
     socket.startNewSubPath(-2.5f, -8.15f);
     socket.cubicTo(-6.05f, -7.15f, -8.5f, -3.9f, -8.5f, 0.0f);
@@ -27,16 +25,13 @@ inline void drawMidiLearnIcon(juce::Graphics& g,
                               .translated(centre.x, centre.y));
 
     g.setColour(colour);
-    g.strokePath(socket,
-                 juce::PathStrokeType(1.6f * scale,
-                                      juce::PathStrokeType::curved,
-                                      juce::PathStrokeType::rounded));
+    g.strokePath(socket, juce::PathStrokeType(1.6f * scale,
+                      juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 
-    constexpr float pins[][2] =
-    {
-        { -5.25f, 0.75f }, { -3.65f, 4.05f }, { 0.0f, 5.55f },
-        { 3.65f, 4.05f }, { 5.25f, 0.75f }
-    };
+    // Five deliberately legible pins along the lower semicircle.
+    constexpr float pins[][2] = {{-5.25f, 0.75f}, {-3.65f, 4.05f},
+                                  {0.0f, 5.55f}, {3.65f, 4.05f},
+                                  {5.25f, 0.75f}};
     const float radius = 1.18f * scale;
     for (const auto& pin : pins)
         g.fillEllipse(centre.x + pin[0] * scale - radius,

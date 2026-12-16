@@ -2,9 +2,12 @@
 #include <JuceHeader.h>
 #include <array>
 #include <cstdint>
+#include <charconv>
+#include <cmath>
+#include <optional>
 
-// The shared component-palette engine with Dusk-specific semantic roles.
-// Keep these independent of APVTS, host state, the Theme blend and sequencer HSL.
+// The SV-Sampler component-palette engine, with Dusk-specific semantic roles.
+// Keep these independent of APVTS, host state, the artwork blend and sound preset state.
 namespace duskTheme
 {
 enum Role : std::size_t { background, panel, inset, border, text, value, track, knob,
@@ -12,9 +15,8 @@ enum Role : std::size_t { background, panel, inset, border, text, value, track, 
     headerFill, headerBorder, activeFill, menuBackground, menuHighlight,
     comboBackground, browserBackground, gridBackground, gateBackground, gridLine,
     targetRow, targetKnob, learnOutline, learnArmed, learnBadge, learnBadgeBorder,
-    information, effectAccent, surroundNeutral, mainPanelBackground,
-    sequencerPanelBackground, effectTop, sunsetViolet, sunsetMauve, sunsetPink,
-    sunsetAmber, effectBottom, count };
+    information, effectAccent, mainPanelBackground, sequencerPanelBackground,
+    effectTop, sunsetViolet, sunsetMauve, sunsetPink, sunsetAmber, effectBottom, sequencer1, sequencer2, sequencer3, count };
 struct RoleInfo { const char* key; const char* title; std::uint32_t factory; };
 inline const std::array<RoleInfo, count> roles {{
     {"background", "Window background", 0xff1b2026},
@@ -50,18 +52,28 @@ inline const std::array<RoleInfo, count> roles {{
     {"learnBadge", "MIDI Learn badge", 0xff316b9f},
     {"learnBadgeBorder", "MIDI Learn badge outline", 0xffa8d8ff},
     {"information", "Information strip / fallback logo", 0xffd3d3d3},
-    {"effectAccent", "Popup borders / Theme accent", 0xff424c87},
-    {"surroundNeutral", "Theme blend neutral", 0xff24292f},
+    {"effectAccent", "Effect accent / popup borders", 0xff424c87},
     {"mainPanelBackground", "Main control panel backgrounds", 0xff171b20},
     {"sequencerPanelBackground", "Sequencer panel backgrounds", 0xff171b20},
-    {"effectTop", "Sunset top / colour bar", 0xff424c87},
-    {"sunsetViolet", "Sunset upper violet", 0xff6e5894},
-    {"sunsetMauve", "Sunset mauve", 0xffa6679c},
-    {"sunsetPink", "Sunset pink", 0xffde7697},
-    {"sunsetAmber", "Sunset amber", 0xffef863c},
-    {"effectBottom", "Sunset bottom", 0xfff46d20}
+    {"effectTop", "Right gradient top / colour bar", 0xff424c87},
+    {"sunsetViolet", "Right gradient upper violet", 0xff6e5894},
+    {"sunsetMauve", "Right gradient mauve", 0xffa6679c},
+    {"sunsetPink", "Right gradient pink", 0xffde7697},
+    {"sunsetAmber", "Right gradient amber", 0xffef863c},
+    {"effectBottom", "Right gradient bottom", 0xfff46d20},
+    {"sequencer1", "Sequencer 1", 0xff65cbb9},
+    {"sequencer2", "Sequencer 2", 0xff8d9de0},
+    {"sequencer3", "Sequencer 3", 0xffdb82af}
 }};
-using Palette = std::array<std::uint32_t, count>;
+struct Palette
+{
+    std::array<std::uint32_t, count> colours {};
+    bool hideBar = false; // Visual theme preference, not a sound/DAW parameter.
+    // Missing in earlier theme files. The editor retains the current blend in that case.
+    std::optional<double> themePercent;
+    std::uint32_t& operator[](std::size_t i) noexcept { return colours[i]; }
+    const std::uint32_t& operator[](std::size_t i) const noexcept { return colours[i]; }
+};
 inline Palette factoryPalette() noexcept
 {
     Palette p{};
@@ -71,6 +83,9 @@ inline Palette factoryPalette() noexcept
 constexpr std::uint32_t opaque(std::uint32_t c) noexcept { return c | 0xff000000u; }
 inline juce::Colour colour(const Palette& p, Role r) { return juce::Colour(p[r]); }
 
+// Explicit role selection for new components. Existing shared drawing code
+// can resolve its documented factory inks through this adapter. Unchanged
+// roles keep the original shades and alpha, including disabled states.
 inline juce::Colour resolve(const Palette& p, Role r, juce::Colour factory)
 {
     return p[r] == roles[r].factory ? factory : colour(p,r).withAlpha(factory.getAlpha());
@@ -89,11 +104,13 @@ inline juce::Colour mapColour(const Palette& p, juce::Colour factory)
         case 0xffb5bac0: return resolve(p,value,factory);
         case 0xffff9363: return resolve(p,active,factory);
         case 0xff101419: return resolve(p,gridBackground,factory);
-        case 0xff17201b: return resolve(p,inset,factory);
-        case 0xff1c2229: return resolve(p,inset,factory);
+        case 0xff17201b: case 0xff1c2229: return resolve(p,inset,factory);
         default: return factory;
     }
 }
+inline Role sequencerRole(int bank) noexcept
+{ return static_cast<Role>(static_cast<std::size_t>(sequencer1) + static_cast<std::size_t>(juce::jlimit(0, 2, bank))); }
+// Instance-owned palette provider; no global mutable GUI state.
 struct PaletteProvider
 {
     virtual ~PaletteProvider() = default;
@@ -102,7 +119,7 @@ struct PaletteProvider
 inline const Palette& getPalette(const juce::LookAndFeel& look)
 {
     if (const auto* provider=dynamic_cast<const PaletteProvider*>(&look)) return provider->getThemePalette();
-    static const Palette defaults=factoryPalette();
+    static const Palette defaults=factoryPalette(); // only integral colour values
     return defaults;
 }
 inline juce::Colour ink(const juce::LookAndFeel& look, juce::Colour factory)
@@ -112,11 +129,14 @@ inline juce::Colour ink(juce::Component& component, juce::Colour factory)
 inline juce::Colour ink(juce::TreeViewItem& item, juce::Colour factory)
 { if (auto* view=item.getOwnerView()) return ink(*view,factory); return factory; }
 
+// Complete current XML on save; missing roles in older themes use factory colours.
 inline bool writeTheme(const juce::File& target,const Palette& palette)
 {
     if (target.getParentDirectory().createDirectory().failed()) return false;
     juce::XmlElement xml("ComponentTheme");
     for(std::size_t i=0;i<count;++i) xml.setAttribute(roles[i].key,juce::Colour(palette[i]).toString());
+    xml.setAttribute("hideBar",palette.hideBar ? 1 : 0);
+    xml.setAttribute("themePercent",juce::String(juce::jlimit(0.0,100.0,palette.themePercent.value_or(50.0)),1));
     const juce::TemporaryFile temp(target);
     return temp.getFile().replaceWithText(xml.toString()) && temp.overwriteTargetFileWithTemporary();
 }
@@ -126,11 +146,30 @@ inline bool readTheme(const juce::File& source,Palette& result)
     const auto xml=juce::XmlDocument::parse(source);
     if(!xml || !xml->hasTagName("ComponentTheme")) return false;
     auto next=factoryPalette();
+    bool found=false;
     for(std::size_t i=0;i<count;++i)
     {
+        if (!xml->hasAttribute(roles[i].key)) continue;
+        found=true;
         const auto s=xml->getStringAttribute(roles[i].key);
         if(s.length()!=8 || !s.containsOnly("0123456789abcdefABCDEF")) return false;
         next[i]=opaque(juce::Colour::fromString(s).getARGB());
+    }
+    if (!found) return false;
+    if (xml->hasAttribute("hideBar"))
+    {
+        const auto hidden=xml->getStringAttribute("hideBar");
+        if (hidden!="0" && hidden!="1") return false;
+        next.hideBar=(hidden=="1");
+    }
+    if (xml->hasAttribute("themePercent"))
+    {
+        const auto text=xml->getStringAttribute("themePercent").toStdString();
+        double percent=0.0;
+        const auto parsed=std::from_chars(text.data(),text.data()+text.size(),percent);
+        if (parsed.ec!=std::errc{} || parsed.ptr!=text.data()+text.size()
+            || !std::isfinite(percent) || percent<0.0 || percent>100.0) return false;
+        next.themePercent=percent;
     }
     result=next; return true;
 }

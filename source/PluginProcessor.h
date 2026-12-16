@@ -46,7 +46,7 @@ public:
     // captures CC bytes; mapping edits and host notifications run on the
     // message thread.
     bool isMidiLearnTarget(const juce::String& id) const;
-    void nudgeSequencerPattern(bool gates, int displacement);
+    void nudgeSequencerPattern(bool gates, int displacement, int bank = 0);
     bool swapFilterSettings();
     int getEditorZoomPercent() const noexcept
     {
@@ -59,6 +59,8 @@ public:
     }
     // Message-thread-only component palette, never serialized with host or
     // effect-preset state.
+    void syncThemeVisualState();
+    unsigned themeVisualRevision() const noexcept { return themeRevision.load(std::memory_order_relaxed); }
     duskTheme::Palette& componentPalette() noexcept
     {
         return componentColours;
@@ -71,21 +73,11 @@ public:
     {
         return themeSettings;
     }
-    bool isSequencerColourLocked() const;
-    bool toggleSequencerColourLock();
-    void refreshUserSequences();
-    const juce::Array<juce::File>& getUserSequenceFiles() const noexcept
-    {
-        return userSequenceFiles;
-    }
-    std::uint32_t getSequenceSelectionRevision() noexcept;
-    int getSelectedWaveform() const noexcept { return selectedWaveform; }
-    juce::String getSelectedUserSequence() const
-    {
-        return selectedUserSequence;
-    }
-    void selectWaveform(int index);
-    bool selectUserSequence(int index);
+    static juce::Array<juce::File> listUserSequences();
+    int getSelectedWaveform(int bank = 0) const { const juce::ScopedLock lock(midiStateLock); return selectedWaveforms[static_cast<size_t>(bank)]; }
+    juce::File getSelectedUserSequence(int bank = 0) const { const juce::ScopedLock lock(midiStateLock); return selectedUserSequences[static_cast<size_t>(bank)]; }
+    void selectWaveform(int index, bool force = false, int bank = 0);
+    bool selectUserSequence(const juce::File&, bool force = false, int bank = 0);
     void armMidiLearn(const juce::String& id);
     void cancelMidiLearn();
     void clearMidiLearn(const juce::String& id);
@@ -106,12 +98,23 @@ public:
     juce::File getCurrentPresetFile() const;
     std::optional<float> getSavedParameterValue(
         const juce::String& parameterId) const;
-    int getActiveSequencerStep() const noexcept
+    struct SequencerDisplaySteps { int sequence; int gate; };
+    SequencerDisplaySteps getSequencerDisplaySteps(int bank) const noexcept
     {
-        return activeSequencerStep.load(std::memory_order_relaxed);
+        const auto snapshot = sequencerDisplaySteps.load(std::memory_order_relaxed);
+        return { static_cast<int>((snapshot >> (6 * bank)) & 63u) - 1,
+                 static_cast<int>((snapshot >> 18) & 63u) - 1 };
     }
+    int assignedSequencerBank(int targetChoice) const noexcept;
+    dca::targetOwnership::DropPlan planSequencerTargetDrop(int targetChoice, int bank) const noexcept;
+    bool commitSequencerTargetDrop(int targetChoice, int bank, dca::targetOwnership::Location expectedOwner);
+    void randomiseSequencerTargets(int bank);
+    void removeSequencerTarget(int bank, int slot);
+    juce::Colour sequencerColour(int bank) const noexcept
+    { return duskTheme::colour(componentColours, duskTheme::sequencerRole(bank)); }
     std::optional<float> getSequencerAnimatedNormalised(
         const juce::String& parameterId) const noexcept;
+
     static std::complex<double> getCleanSvfResponse(
         double frequencyHz, double sampleRate, float cutoffHz,
         float resonancePercent, float slopeDbPerOctave,
@@ -244,6 +247,7 @@ public:
 private:
     duskTheme::Palette componentColours = duskTheme::factoryPalette();
     juce::File associatedThemeFile, themeSettings;
+    std::atomic<unsigned> themeRevision { 0 };
     static constexpr int midiCCCount = 120;
     std::array<std::atomic<std::uint64_t>, midiCCCount> midiIncoming {};
     // First captured position for a restored mapping, even if several CCs
@@ -274,21 +278,15 @@ private:
     void restoreMidiMappingsFromState(juce::ValueTree&);
     void notifyMidiMappingChanged();
     std::atomic<int> editorZoomPercent { 100 };
-    std::array<std::atomic<float>, 3> defaultSequencerColour {};
-    std::atomic<bool> hasDefaultSequencerColour { false };
-    mutable std::atomic<bool> colourLockSuppressed { false };
     void loadDefaultInterfacePreferences();
-    void applyDefaultSequencerColour();
-    void applyMidiLearnValue(const juce::String&, int value);
-    // Message-thread-only action selections; the actual steps live in APVTS.
-    juce::Array<juce::File> userSequenceFiles;
-    int selectedWaveform = -1;
-    juce::String selectedUserSequence;
-    juce::uint32 userSequenceRefreshTime = 0;
-    std::uint32_t sequenceSelectionRevision = 0;
-    std::atomic<bool> resetSequenceSelection { false };
-
-    static constexpr int stateSchemaVersion = 27;
+    void stripInstanceProperties(juce::ValueTree&);
+    void dispatchMidiValue(const juce::String&, int);
+    std::array<int, dusk::sequencer::bankCount> selectedWaveforms { 4, 4, 4 };
+    std::array<juce::File, dusk::sequencer::bankCount> selectedUserSequences;
+    juce::ValueTree factoryParameterState;
+    juce::Result completeCompatibleState(juce::ValueTree&, bool hostState);
+    
+    static constexpr int stateSchemaVersion = 28;
     static constexpr int filterEngineCount = 2;
     static constexpr int channelCount = 2;
     static constexpr int maximumLadderStages = 8;
@@ -601,6 +599,8 @@ private:
         std::atomic<float>* sequencerMove = nullptr;
         std::atomic<float>* sequencerGateShortLength = nullptr;
         std::atomic<float>* sequencerGateLongLength = nullptr;
+        std::atomic<float>* sequencerGateAttack = nullptr;
+        std::atomic<float>* sequencerGateRelease = nullptr;
         std::atomic<float>* sequencerGateMode = nullptr;
         std::array<std::atomic<float>*, dusk::sequencer::stepCount>
             sequencerSteps {};
@@ -612,15 +612,22 @@ private:
             sequencerTargetEnabled {};
         std::array<std::atomic<float>*, dusk::sequencer::targetSlotCount>
             sequencerTargetDepth {};
+        std::array<std::atomic<float>*, dusk::sequencer::targetSlotCount> sequencerTargetPhase {};
     } raw;
+    std::array<ParameterPointers, dusk::sequencer::bankCount - 1> extraBanks {};
+    std::atomic<float>* masterSequencerEnabled = nullptr;
+    const ParameterPointers& bankPointers(int bank) const noexcept
+    { return bank == 0 ? raw : extraBanks[static_cast<size_t>(bank - 1)]; }
 
     void bindParameterPointers();
+    dusk::sequencer::TargetLayout sequencerTargetLayout() const noexcept;
+    static bool validateSequencerTargetState(const juce::ValueTree&);
+    void setSequencerTargetValue(const juce::String& id, float value);
     void setSavedParameterState(const juce::ValueTree&);
     static float load(const std::atomic<float>*) noexcept;
     bool isSequencerTargetAssigned(int targetChoice) const noexcept;
-    float sequencerModulatedValue(
-        int targetChoice, float baseValue, float canonicalSequenceValue,
-        bool bipolar, bool unipolarNegative, float targetDepth) const noexcept;
+    float applySequencerFrames(int targetChoice, float baseValue,
+        const std::array<dusk::sequencer::ModulationFrame, dusk::sequencer::bankCount>& frames) const noexcept;
 
     static float applyInputDrive(float sample, float amount,
                                  int distortionType) noexcept;
@@ -771,12 +778,12 @@ private:
     static float nextNoiseSample(uint32_t& state) noexcept;
     static float sanitiseSample(float sample, float limit) noexcept;
 
-    std::atomic<int> activeSequencerStep { -1 };
-    double sequencerFreePhase = 0.0;
-    int sequencerHeldNotes = 0;
-    bool sequencerOnceRunning = false;
-    float previousSequencerCanonical = 1.0f;
-    float sequencerGateGain = 1.0f;
+    struct BankClock { double freePhase = 0.0; int heldNotes = 0; bool onceRunning = false; };
+    std::array<BankClock, dusk::sequencer::bankCount> bankClocks {};
+    // Four six-bit fields (three banks and Gate); zero denotes no active step.
+    std::atomic<std::uint32_t> sequencerDisplaySteps { 0 };
+    std::array<dusk::sequencer::ModulationFrame, dusk::sequencer::bankCount> previousFrames {};
+    dusk::sequencer::GateRouteEnvelopes sequencerGateEnvelopes;
     std::array<juce::RangedAudioParameter*, dusk::sequencer::targets.size()>
         sequencerTargetParameters {};
     mutable std::array<std::atomic<float>, dusk::sequencer::targets.size()>
