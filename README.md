@@ -49,7 +49,7 @@ Dusk creates a portable `Dusk_Data` folder beside the installed plugin. Existing
 1. Select `Filter 1`, `Filter 2`, `1 > 2`, `2 > 1` or `1 + 2` from Routing.
 2. Use each amber filter LED to switch that filter on or off. Lit means on.
 3. Choose an Architecture for each active filter. Clean SVF, Ladder, Diode Ladder, Steiner-Parker, Vactrol/LPG, Korg-35/MS-20, OTA and Sallen-Key use the standard Type control; Comb, Formant, Phaser, Modal Resonator and Spectral Bank provide their own main controls.
-4. For standard architectures, select one of the nine response-curve icons, then set Cutoff and Resonance. LPF, BPF, HPF, Notch and Peak use the continuous 6–48 dB/octave Slope; LO SHELF, HI SHELF, Bell and Tilt replace Slope with a -18 to +18 dB Gain control. Comb uses Frequency, Feedback and Damping; Formant uses Vowel, Shift and Focus; Phaser uses Frequency, Feedback and Depth; Modal Resonator uses Frequency, Decay and Body; Spectral Bank uses Frequency, Span and Depth.
+4. Choose a response Type and adjust Cutoff, Resonance and Slope or Gain. For specialised architectures, use their contextual controls (see [FILTER view](#filter-view)).
 5. Add Drive, choose a distortion Type, then use the amber PRE, INTERNAL or POST radio selection to place it in the signal path.
 6. Click anywhere inside the outlined FILTER/DESIGNER selector to swap views, then use DESIGNER to change the controls belonging to the selected Architecture or recall a Model.
 7. Use MIX and OUT to set the final wet balance and level.
@@ -84,9 +84,13 @@ flowchart LR
 | 2 > 1 | Filter 2 feeds Filter 1 in series |
 | 1 + 2 | Both filters process the input in parallel and are gain-compensated before mixing |
 
-The two-arrow SWAP button exchanges all Filter 1 and Filter 2 settings, including inactive Designer parameters, filter power and distortion, and moves filter-specific sequencer assignments to the corresponding opposite filter. Routing, global settings, MIDI Learn and host automation parameter identities stay unchanged. Use `2 > 1` to reverse serial processing without exchanging any settings. Live DSP history remains with each engine; the response graph represents the small-signal response, for which both serial orders are equivalent.
+The SWAP button exchanges both filters’ settings, including inactive Designer parameters, power, distortion and filter-specific sequencer assignments. Routing, global settings, MIDI Learn and host automation identities stay unchanged.
 
-The response display follows the selected architectures and their applicable FILTER and DESIGNER controls. It shows the exact small-signal filter response; nonlinear saturation, high-level limiting and selectable distortion cannot be represented by one fixed level-independent curve. Comb Stereo Spread and Phaser Stereo are excluded because the compact display represents the centre-tuned mono response. Modal Resonator shows every active mode, its decay envelope and the Body blend. Spectral Bank shows every active analysis band with its Width, Pattern, Shift, Contrast and Tilt weighting. Sallen-Key includes Q Curve, Cell Gain, Stage Coupling, Component Variation and HF Damping; Op Sat is nonlinear and therefore excluded. Diode Ladder includes Stage Tilt, Resonance Loss, Resonance Compensation and its 5 Hz DC protection. Steiner-Parker includes Pole Spread, Resonance Curve, Resonance Compensation and DC protection. Their diode drive, feedback clipping and Bias controls are nonlinear and are excluded from the level-independent curve. Vactrol/LPG includes its static LPG Level and Bleed attenuation; the time-dependent Rise, Fall and Memory controls and nonlinear Warmth are not representable by a static curve. Korg-35/MS-20 includes Feedback Tone, Bass Loss and Resonance Compensation; Chip Drive, Feedback Clip and Bias are nonlinear and are excluded.
+Use `2 > 1` to reverse serial processing without exchanging settings. Live DSP history stays with each engine. Both serial orders have the same small-signal response.
+
+The response display shows the small-signal response of the selected architectures and applicable controls. Nonlinear saturation, high-level limiting and time-dependent behaviour cannot be represented by a single static curve. Comb Stereo Spread and Phaser Stereo are excluded from the centre-tuned mono display.
+
+Modal Resonator displays active modes, decay and Body blend; Spectral Bank displays active bands and their weighting. The graph includes linear Designer settings and applicable DC protection, but excludes nonlinear drive, clipping, bias and saturation. Vactrol/LPG includes static Level and Bleed, not Rise, Fall or Memory.
 
 ### FILTER view
 
@@ -155,15 +159,15 @@ A nonlinear cascaded-pole filter with one to eight continuously blended poles. T
 
 #### Diode Ladder
 
-A separate diode-coupled cascade with one to eight continuously blended stages. It keeps the familiar Type, Cutoff, Resonance and Slope workflow, but its stage nonlinearity, asymmetric diode thresholds and clipped feedback solve produce a sharper and more aggressive character than the existing Ladder.
+A diode-coupled cascade with one to eight continuously blended stages. Asymmetric diode thresholds and clipped feedback give it a sharper character than Ladder.
 
-Diode Sat controls nonlinear compression inside every stage. Feedback Clip shapes the resonance return separately, while Bias offsets the positive and negative diode thresholds without leaving a permanent DC offset. Stage Tilt spreads the eight internal stage frequencies around Cutoff. Resonance Loss progressively reduces available feedback as Resonance rises, and Resonance Compensation restores level independently. The engine uses a delay-free iterative feedback solution, bounded output and a gentle 5 Hz DC blocker; all eight stage states remain live during Architecture crossfades.
+Stage saturation and feedback clipping are independent. The delay-free iterative feedback solution includes bounded output and 5 Hz DC protection; all eight stages remain live during architecture crossfades.
 
 #### Steiner-Parker
 
-A diode multimode state-variable core with continuously blended 6–48 dB/octave operation. Unlike the cascaded Ladder structures, each two-pole cell produces low-pass, band-pass and high-pass outputs simultaneously before the selected Type is formed, giving it a sharper and more direct multimode character.
+A diode multimode state-variable core with continuous 6–48 dB/octave operation. Each two-pole cell produces low-pass, band-pass and high-pass outputs simultaneously, giving a direct multimode character.
 
-Diode Drive colours each cell, Feedback Clip constrains and hardens the local resonance return, and Bias shifts the positive and negative diode thresholds in opposite directions. Pole Spread separates the cell frequencies, Resonance Curve changes where high-Q behaviour arrives across the Resonance knob, and Resonance Compensation restores level as resonance rises. Nonlinear controls retain independent state and a 5 Hz DC blocker protects strongly biased settings.
+Independent diode drive, feedback clipping and bias shape the nonlinear response, with 5 Hz DC protection.
 
 #### Vactrol/LPG
 
@@ -173,9 +177,9 @@ LPG Level couples low Cutoff settings to amplitude reduction, while Bleed sets h
 
 #### Korg-35/MS-20
 
-A nonlinear two-pole feedback architecture inspired by the aggressive Korg-35/MS-20 family. Each cell uses two cascaded topology-preserving one-pole stages inside an iterated resonance solve rather than reusing the SVF or Ladder engines. The first cell carries the main resonance character; later cells remain active for continuous 12–48 dB/octave slopes, with a true one-pole path at 6 dB/octave.
+An aggressive nonlinear feedback architecture. Each cell uses two cascaded topology-preserving one-pole stages inside an iterated resonance solve. The first cell supplies the main resonance character; later cells provide continuous 12–48 dB/octave slopes, with a true one-pole path at 6 dB/octave.
 
-Chip Drive colours the signal inside every cell, while Feedback Clip independently hardens the resonance return. Bias moves both nonlinear curves toward either polarity and a 5 Hz DC blocker protects strongly asymmetric settings. Feedback Tone progressively removes low frequency from the resonance path, Bass Loss controls resonance-linked low-end thinning and Resonance Compensation restores output level independently.
+Chip Drive and Feedback Clip independently colour the signal and resonance return. A 5 Hz DC blocker protects strongly biased settings.
 
 #### OTA
 
@@ -183,51 +187,49 @@ A nonlinear cascade of one to eight transconductance-style cells with a damped b
 
 #### Comb
 
-A fractional-delay filter with three independently running structures. Feedback recirculates the delayed branch for resonant ringing, Feedforward creates a non-recurring notch/peak pattern, and All-pass changes phase while retaining a nominally flat linear magnitude response. Changing Mode crossfades the live engines instead of interpolating incompatible coefficients or clearing their state.
+A fractional-delay filter with three independent structures: Feedback creates resonant ringing, Feedforward creates non-recurring peaks and notches, and All-pass changes phase with nominally flat magnitude. Mode changes crossfade the live engines.
 
-Frequency movement uses perceptual smoothing so long, low-frequency delay times do not jump abruptly while the control is moved or automated. The 20 Hz–8 kHz range keeps meaningful repeated teeth available throughout the knob instead of spending its upper section above the useful audible Comb range. A magnitude-preserving fractional-delay stage retains much more of the delayed branch at high frequencies than linear interpolation.
+Frequency movement is perceptually smoothed. Magnitude-preserving fractional delay retains high-frequency detail. Separate feedback and audible branch curves keep the loop below unity while maintaining audible colour. At high Feedback and low Frequency, automatic low-cut protection restrains sub-bass accumulation and is included in the response display.
 
-Feedback and audible delayed-branch level use separate curves: the recirculating loop remains safely below unity while the output branch is strong enough to make low and moderate Feedback positions clearly audible. Damping uses a gentler shaped range, retaining substantially more brightness at ordinary settings while still becoming dark at its upper extreme. At very high Feedback and low Frequency, a gentle internal low-cut progressively restrains sub-bass accumulation while leaving the main pitched and metallic Comb character intact. This protection is included in the response display and requires no extra control.
-
-The Comb Architecture and the `Comb` distortion model are separate. The Architecture is a complete filter engine with Frequency, Feedback, Damping and dedicated Designer controls; the distortion model is a short resonant colour available in the Dist Type list.
+The Comb Architecture is a complete filter engine, separate from the short resonant Comb distortion model.
 
 #### Formant
 
-A three-band vocal resonator built from independent topology-preserving band-pass filters. Vowel morphs logarithmically through A, E, I, O and U rather than switching between fixed snapshots, so the intermediate positions remain usable sounds. Shift moves the complete vocal spectrum without changing its internal proportions, while Focus changes the prominence and sharpness of all three bands. Designer Width changes their bandwidth separately without changing peak emphasis.
+Three independent topology-preserving band-pass filters produce vocal resonances. Vowel morphs logarithmically through A, E, I, O and U. Shift moves the complete spectrum; Focus changes prominence and sharpness, while Designer Width adjusts bandwidth independently.
 
-Formant has no standard LPF/BPF/HPF Type because its three simultaneous vocal bands are the architecture. Its complete linear response, including every Designer level, Width, Spread and Tilt setting, is shown in the permanent response display.
+Formant has no standard Type selector. Its complete linear response is displayed.
 
 #### Phaser
 
-A cascade of twelve continuously running first-order all-pass stages. The Stages control blends between the outputs of 2, 4, 6, 8, 10 and 12 stages instead of clearing state or abruptly switching DSP. Frequency moves the complete stage pattern, positive or negative Feedback reshapes the notches, and Depth controls the internal cancellation blend. Stage Sat's cumulative gain remains in the audible output, while an automatic loop-gain guard removes only that excess gain from the feedback return when it would cross the stable margin. This prevents a sustained squeal without flattening Stages or Stage Sat.
+Twelve continuously running first-order all-pass stages blend between 2, 4, 6, 8, 10 and 12 stages. An automatic loop-gain guard restrains excess Stage Sat gain in the feedback return without reducing its audible colour.
 
-Phaser has no fixed internal LFO. Move or automate Frequency directly, or assign it to Dusk's sequencer for rhythmic and continuously repeating sweeps. The permanent response display includes Frequency, Feedback, Depth, Stages, Spread, Skew and feedback Damping. Stage Saturation, Stereo and selectable distortion are intentionally excluded from the mono small-signal curve.
+There is no fixed internal LFO. Move or automate Frequency, or assign it to the sequencer for repeating sweeps. The response graph excludes Stage Saturation, Stereo and distortion.
 
 #### Modal Resonator
 
-An eight-mode parallel resonator bank that turns transients, drums and sustained material into tuned physical-body colour. Frequency sets the fundamental, Decay controls its ringing time, and Body blends the direct signal with the resonant bank. Each mode uses a stable two-pole resonator with bounded energy compensation, keeping long rings audible instead of making high-Decay settings disappear. A smooth high-level guard restrains pathological sustained resonance without changing ordinary small-signal behaviour.
+Eight parallel two-pole resonators turn transients and sustained sounds into tuned physical-body colour. Bounded energy compensation keeps long rings audible, while a high-level guard restrains excessive sustained resonance.
 
-Modes fades the resonances in continuously instead of switching them abruptly. Ratio morphs from a harmonic series toward irregular metallic ratios, while Inharm changes how strongly the upper ratios compress or stretch. Decay Tilt can lengthen or shorten the upper modes; Damping progressively shortens high-mode ringing without shortening the fundamental; Excite tilts the energy from dark lower modes to bright upper modes.
-
-Modal Resonator has no standard LPF/BPF/HPF Type because its bank of pitched modes is the architecture. Internal distortion processes every mode separately with independent state. The permanent response display uses the same frequencies, radii, normalisation and Body blend as the audio path.
+Modes fade in continuously. Internal distortion processes each mode independently. There is no standard Type selector; the response graph follows the actual mode frequencies, radii, normalisation and Body blend.
 
 #### Sallen-Key
 
-A cascade of four continuously running active two-pole cells. It uses the standard Type, Cutoff, Resonance and continuous 6–48 dB/octave Slope controls, while the Designer changes the response of the active cells themselves. At 6 dB the output starts from a true one-pole path, blends into the first two-pole cell by 12 dB, then moves continuously through two, three and four cells at 24, 36 and 48 dB/octave.
-
-Q Curve changes how the Resonance knob reaches the available cell Q. Cell Gain increases the active positive-feedback character and maximum Q. Stage Coupling determines how strongly later cells share that resonance, while Component Variation spreads the cells around Cutoff using a repeatable component-tolerance pattern. Op Sat adds bounded nonlinear colour after each cell without clearing its state. HF Damping progressively restrains and darkens the later cells.
+Four continuously running active two-pole cells provide standard Type, Cutoff, Resonance and continuous 6–48 dB/octave Slope. A true one-pole path at 6 dB blends into the first cell at 12 dB, then through two, three and four cells at 24, 36 and 48 dB/octave. Designer controls shape the active cells themselves.
 
 #### Spectral Bank
 
-An eight-band parallel analysis bank built from topology-preserving band-pass filters. It is a zero-latency time-domain architecture rather than an FFT process, so it adds neither transform latency nor fixed processing blocks. Frequency positions the centre of the complete pattern, Span controls its octave range and Depth blends the weighted bank with the direct signal.
+Eight parallel topology-preserving band-pass filters form a zero-latency time-domain analysis bank, not an FFT process. Bands fade in from the centre outward.
 
-Bands fades filters in from the centre outward instead of switching them abruptly. Width controls their Q, Pattern changes the repeated spectral weighting, Shift rotates that weighting across the bank, Contrast moves from a flat bank toward pronounced peaks and troughs, and Tilt rebalances low against high bands. Unlike Formant's three vocal resonances, Spectral Bank produces a configurable multi-band pattern; unlike Modal Resonator, its filters analyse and reshape the current signal rather than generating long pitched ringing.
+Unlike Formant’s vocal resonances, Spectral Bank creates configurable spectral patterns. Unlike Modal Resonator, it reshapes the current signal rather than generating long pitched ringing.
 
 ### DESIGNER view
 
-Designer controls edit the character of the selected Architecture. Clean SVF, Ladder, Diode Ladder, Steiner-Parker, Vactrol/LPG, Korg-35/MS-20, OTA and Sallen-Key keep the standard Type, Cutoff and Resonance controls on FILTER, plus Slope or Gain according to Type. Comb provides Mode, Frequency, Feedback and Damping; Formant provides Vowel, Shift and Focus; Phaser provides Frequency, Feedback and Depth; Modal Resonator provides Frequency, Decay and Body; Spectral Bank provides Frequency, Span and Depth. Drive remains available for every Architecture.
+Designer controls edit the selected Architecture’s character. The main controls remain architecture-specific (see [FILTER view](#filter-view)); Drive is available for every Architecture.
 
-Designer headings use compact abbreviations; hovering over either the heading or knob shows the full parameter name and description in the information strip. Designer controls with meaningful physical units show those units rather than an arbitrary percentage: Formant Spread in semitones per outer band, Phaser Spread in nominal octaves and Stereo in semitones per channel, Vactrol Rise (0.5–80 ms) and base Fall (5 ms–1.5 s before Memory), Korg-35 Feedback Tone (20 Hz–2 kHz), and Spectral Bank Width (Q 0.55–10), Pattern (0.5–4 nominal cycles across the full bank) and Shift (−180° to 180°). Other controls retain their existing units or percentage scales where the setting represents an amount or morph.
+Designer headings use compact abbreviations; hovering over either the heading or knob shows the full parameter name and description in the information strip.
+
+Designer controls with meaningful physical units show those units rather than an arbitrary percentage: Formant Spread in semitones per outer band, Phaser Spread in nominal octaves and Stereo in semitones per channel, Vactrol Rise (0.5–80 ms) and base Fall (5 ms–1.5 s before Memory), Korg-35 Feedback Tone (20 Hz–2 kHz), and Spectral Bank Width (Q 0.55–10), Pattern (0.5–4 nominal cycles across the full bank) and Shift (−180° to 180°).
+
+Other controls retain their existing units or percentage scales where the setting represents an amount or morph.
 
 #### Clean SVF Designer
 
@@ -372,7 +374,7 @@ Designer headings use compact abbreviations; hovering over either the heading or
 
 A Model is an editable configuration of one Architecture and its supported Designer controls. It is not another filter Type and it does not change Type, Cutoff, Resonance, Slope, Gain, Drive, routing, sequencer settings or the other filter.
 
-Factory Models provide starting points for Clean SVF, Ladder, Diode Ladder, Steiner-Parker, Vactrol/LPG, Korg-35/MS-20, OTA, Comb, Formant, Phaser, Modal Resonator, Sallen-Key and Spectral Bank. Spectral Bank includes Flat Bank, Spectral Peaks, Odd-Even Bank, Shifted Glass and Dark Bank. The selector uses two columns so every factory group remains visible without growing beyond the screen. After recalling one, move any included Designer control to customise it; the Model display then changes to `CUSTOM` without undoing the recalled values.
+Factory Models cover all 13 architectures. Spectral Bank includes Flat Bank, Spectral Peaks, Odd-Even Bank, Shifted Glass and Dark Bank. After recalling a Model, editing any included Designer control changes its name to `CUSTOM` without undoing the recalled values.
 
 Use the `...` button beside either Model selector to:
 
@@ -420,13 +422,13 @@ Press the text on `SEQ` to show or hide the 32-step parameter sequencer. Click i
 
 #### Creating a pattern
 
-- Click or drag vertically across the step grid to set values, or scroll over a step to adjust it. The information strip retains the original help and shows the hovered or edited step number and value. Hold Shift before dragging or scrolling for one-fifth normal adjustment; Shift-drag edits one step relative to its current value. Scroll up moves the visible bar edge up and scroll down moves it down in all three polarity modes.
+- Draw steps by clicking or dragging vertically, or scroll to adjust them. The help strip shows the step number and value. Hold Shift for one-fifth adjustment; Shift-drag edits one step relative to its current value. Scroll up raises the bar and down lowers it in every polarity mode.
 - Use WAVEFORM to replace the grid with a generated shape, or USER to recall a saved `.duskseq` pattern.
 - Set Start and End to restrict the active range; enable the link button to move that range without changing its length.
 - Choose Bounce, Loop, Once, Played, Random or Reverse. ONCE starts at the selected Start step on each MIDI note-on, plays to End once, then stops modulation and opens Gate until another note-on. HOST SYNC uses the host tempo in ONCE without locking its position to the host timeline.
 - Enable Host Sync for tempo-locked rates, or disable it for the free/played behaviour.
 - Attack and Release smooth rising and falling changes.
-- DEPTH moves all steps towards neutral at negative settings or full magnitude at positive settings, without changing the stored pattern. At 0%, DEPTH restores the original curve; at -100%, all steps are neutral, and at 100%, all steps reach full magnitude before OFFSET. Bipolar steps retain their sign (neutral steps move positive). OFFSET moves the transformed pattern vertically. Both are small bipolar knobs with centre-origin indicators and a `0%` centre readout. Nonzero values show one decimal place.
+- **DEPTH:** -100% contracts steps to neutral, 0% restores the original curve and 100% expands them to full magnitude. Bipolar steps retain their sign (neutral steps expand positive). OFFSET shifts the transformed pattern without changing stored steps.
 - Cycle the polarity LED through Unipolar +, Bipolar and Unipolar - to choose how modulation moves its targets.
 - HUE, SAT and LUM set the step colour. Click the padlock beside LUM to save those values as the default and protect them from effect presets. A yellow lock is active; moving any colour control away from the saved values turns it grey, and returning to the saved values relights it.
 
@@ -449,9 +451,11 @@ User sequences are stored as `.duskseq` files in the portable Sequences folder.
 - MIX LOCK keeps the current MIX value when another preset is loaded. Main and browser MIX use the signed dry/wet scale (-100% dry, 0% balanced, 100% wet), without changing stored values. Hold Shift before dragging or scrolling a rotary or target-depth knob for finer adjustment.
 - The global Power LED bypasses or enables Dusk processing.
 - Middle-click a knob to restore its factory Init value. Left-button double-click restores the value saved in the current preset; double-clicks with other mouse buttons are ignored.
-- Press the MIDI socket button to enter MIDI Learn. Click an outlined control, WAVEFORM, USER, or either STEPS/GATE nudge arrow pair, then move a MIDI CC controller to assign it. Assigned CC numbers appear at the bottom-centre of their controls; right-click an outlined control to clear its assignment. WAVEFORM spans all generated shapes and USER spans the currently available saved sequences. HUE, SAT and LUM remain automation controls but are intentionally excluded from MIDI Learn. The nudge actions use absolute 0–127 MIDI: every signed controller-position change rotates the corresponding 32-cell pattern by the same number of cells. MIDI mappings are saved in each plug-in instance in its DAW project, never globally or in effect presets, and continue working while the editor is closed. New instances and older projects without a saved map start unassigned; the former global MidiLearn.ini is ignored. The cursor stays an arrow outside eligible outlined controls and becomes a pointing hand inside the actual target or assigned CC badge.
+- **MIDI Learn:** Click the MIDI socket, select an outlined control and move a MIDI CC controller. Right-click to clear an assignment. WAVEFORM selects generated shapes; USER selects saved sequences. HUE, SAT and LUM are automatable but excluded from MIDI Learn.
+- **MIDI nudges:** Learn either STEPS or GATE arrow pair using absolute 0–127 MIDI CC. Each signed position change rotates the corresponding 32-cell pattern by the same number of cells.
+- **MIDI storage:** Assignments work with the editor closed and are saved only in the individual DAW instance, never in effect presets or global settings. New instances and older projects without a saved map start unassigned; the former `MidiLearn.ini` is ignored.
 - THEME fades the continuous indigo, violet, pink and orange sunset surround toward neutral charcoal. The Filter and Sequencer remain separate panels while sharing one unbroken vertical colour progression. Dusk does not use background artwork, so the upper indigo strip remains fully opaque throughout the Theme range while the panel colouring continues to follow THEME.
-- Click the gear beside THEME to open the floating Theme Editor. It scales with GUI Zoom and changes Dusk's component, panel, menu, sequencer and sunset colours live. Click the colour preview to type or paste an RGB hex code. Load lists `.xml` themes in `Themes`, including folders as submenus. Save confirms writing the loaded theme; Save As creates a new file. Set as Default saves colours for new instances. Component themes are separate from effect presets and DAW instance state.
+- **Theme Editor:** Click the gear to edit component, panel, menu, sequencer and sunset colours live. Click the colour preview to enter an RGB hex code. Load lists `.xml` themes and subfolders; Save confirms updates, Save As creates a file, and Set as Default applies to new instances. Themes are separate from presets and DAW state.
 - Drag the resize handle to scale this plugin instance from 75% to 300%, or click the Dusk logo and choose a fixed 25% step in the GUI Zoom menu. Use `Set as Default` when the current size should become the starting zoom for new instances; ordinary resizing does not change that global default.
 - The randomise button changes supported filter and Designer controls within bounded ranges while leaving Architecture, routing, filter power, Placement, MIX, global Power and sequencer state unchanged.
 
