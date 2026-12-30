@@ -2547,8 +2547,29 @@ void DuskAudioProcessor::bindParameterPointers()
     for (int step = 0; step < dusk::sequencer::stepCount; ++step)
         raw.sequencerGateSteps[static_cast<size_t>(step)] = bind(dusk::sequencer::gateStepParameterId(step));
     for (size_t target = 0; target < dusk::sequencer::targets.size(); ++target)
-        sequencerTargetParameters[target] = parameters.getParameter(
-            dusk::sequencer::targets[target].parameterId);
+    {
+        const auto& info = dusk::sequencer::targets[target];
+        auto* parameter = parameters.getParameter(info.parameterId);
+        sequencerTargetParameters[target] = parameter;
+        using Response = dusk::sequencer::TargetResponse;
+        const bool mirrored = info.response == Response::mirrored ||
+            (info.response == Response::automatic &&
+                (dynamic_cast<juce::AudioParameterBool*>(parameter) != nullptr ||
+                 dynamic_cast<juce::AudioParameterChoice*>(parameter) != nullptr));
+        if (mirrored && parameter != nullptr)
+        {
+            if (dynamic_cast<juce::AudioParameterBool*>(parameter) != nullptr)
+                sequencerSelectorChoiceCounts[target] = 2;
+            else if (dynamic_cast<juce::AudioParameterChoice*>(parameter) != nullptr)
+                sequencerSelectorChoiceCounts[target] = parameter->getNumSteps();
+            else
+            {
+                const auto& range = parameter->getNormalisableRange();
+                sequencerSelectorChoiceCounts[target] = range.interval > 0.0f
+                    ? juce::jmax(1, juce::roundToInt((range.end-range.start)/range.interval)+1) : 0;
+            }
+        }
+    }
 }
 
 float DuskAudioProcessor::load(const std::atomic<float>* value) noexcept
@@ -2652,6 +2673,7 @@ bool DuskAudioProcessor::commitSequencerTargetDrop(int choice, int bank, dca::ta
         }
         else
         {
+            setSequencerTargetValue(targetDepthParameterId(slot, bank), 1.0f);
             setSequencerTargetValue(targetPhaseParameterId(slot, bank), 0.0f);
             setSequencerTargetValue(targetEnabledParameterId(slot, bank), 1.0f);
         }
@@ -2709,9 +2731,11 @@ float DuskAudioProcessor::applySequencerFrames(int targetChoice, float baseValue
     auto& animated = sequencerAnimatedNormalised[static_cast<size_t>(targetChoice - 1)];
     if (!assigned) { animated.store(-1.0f, std::memory_order_relaxed); return baseValue; }
     const float base = juce::jlimit(0.0f, 1.0f, parameter->convertTo0to1(baseValue));
-    const float value = dusk::sequencer::combineModulation(base, frames, frameChoice);
-    animated.store(value, std::memory_order_relaxed);
-    return parameter->convertFrom0to1(value);
+    const int selectorChoiceCount = sequencerSelectorChoiceCounts[static_cast<size_t>(targetChoice - 1)];
+    const float value = dusk::sequencer::combineModulation(base, frames, frameChoice, selectorChoiceCount);
+    const float actual = parameter->convertFrom0to1(value);
+    animated.store(selectorChoiceCount > 0 ? parameter->convertTo0to1(actual) : value, std::memory_order_relaxed);
+    return actual;
 }
 std::optional<float> DuskAudioProcessor::getSequencerAnimatedNormalised(const juce::String& parameterId) const noexcept
 {

@@ -2487,9 +2487,7 @@ public:
         moveSlider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 56, 14);
         peakSlider.setScrollWheelEnabled(true);
         moveSlider.setScrollWheelEnabled(true);
-        peakSlider.setCentreDetent(0.0, 0.03);
         peakSlider.setDoubleClickReturnValue(true, 0.0);
-        moveSlider.setCentreDetent(0.0, 0.03);
         rateAttachment = makeSliderAttachment(dusk::sequencer::bankId("sequencerRate", bankIndex), rateSlider);
         startAttachment = makeSliderAttachment(dusk::sequencer::bankId("sequencerStart", bankIndex), startSlider);
         endAttachment = makeSliderAttachment(dusk::sequencer::bankId("sequencerEnd", bankIndex), endSlider);
@@ -2971,12 +2969,13 @@ private:
     }
 
     std::unique_ptr<SliderAttachment> makeSliderAttachment(
-        const juce::String& id, juce::Slider& slider)
+        const juce::String& id, DetentedSlider& slider)
     {
         if (processor.isMidiLearnTarget(id))
             slider.getProperties().set("midiLearnId", id);
-        return std::make_unique<SliderAttachment>(processor.parameters,
-                                                   id, slider);
+        auto attachment = std::make_unique<SliderAttachment>(processor.parameters, id, slider);
+        slider.configureBipolarDetent();
+        return attachment;
     }
 
     void configureSavedReset(DetentedSlider& slider, juce::String id)
@@ -4992,7 +4991,7 @@ DuskAudioProcessorEditor::DuskAudioProcessorEditor(DuskAudioProcessor& p)
     logoMenuButton.onClick = [this] { showLogoZoomMenu(); };
     content.addAndMakeVisible(logoMenuButton);
 
-    versionLabel.setText("v1.33.11", juce::dontSendNotification);
+    versionLabel.setText("v1.33.12", juce::dontSendNotification);
     versionLabel.setJustificationType(juce::Justification::centred);
     versionLabel.setColour(juce::Label::textColourId, knobIndicatorColour);
     versionLabel.setFont(juce::Font(juce::FontOptions(8.5f,
@@ -5064,8 +5063,6 @@ DuskAudioProcessorEditor::DuskAudioProcessorEditor(DuskAudioProcessor& p)
     filter2ResonanceShapeDial = addDial(
         "filter2ResonanceShape", "RS SHP",
         "Shape Filter 2's resonance response independently. Negative values soften the build, positive values make it more immediate, and zero preserves the original response.");
-    filter1ResonanceShapeDial->slider.setCentreDetent(0.0, 2.0);
-    filter2ResonanceShapeDial->slider.setCentreDetent(0.0, 2.0);
     filter1ResonanceShapeDial->slider.setDoubleClickReturnValue(true, 0.0);
     filter2ResonanceShapeDial->slider.setDoubleClickReturnValue(true, 0.0);
     filter1BassLossDial = addDial(
@@ -5098,8 +5095,6 @@ DuskAudioProcessorEditor::DuskAudioProcessorEditor(DuskAudioProcessor& p)
     filter2SaturationAsymmetryDial = addDial(
         "filter2SaturationAsymmetry", "ASYM",
         "Reverse Filter 2's stronger saturation polarity by moving left or right. The asymmetric difference remains DC-blocked.");
-    filter1SaturationAsymmetryDial->slider.setCentreDetent(0.0, 2.0);
-    filter2SaturationAsymmetryDial->slider.setCentreDetent(0.0, 2.0);
     filter1SaturationAsymmetryDial->slider.setDoubleClickReturnValue(
         true, 0.0);
     filter2SaturationAsymmetryDial->slider.setDoubleClickReturnValue(
@@ -5245,7 +5240,6 @@ DuskAudioProcessorEditor::DuskAudioProcessorEditor(DuskAudioProcessor& p)
                         filter1CombStereoSpreadDial,
                         filter2CombStereoSpreadDial })
     {
-        dial->slider.setCentreDetent(0.0, 2.0);
         dial->slider.setDoubleClickReturnValue(true,
             dial == filter1CombPolarityDial
                 || dial == filter2CombPolarityDial ? 100.0 : 0.0);
@@ -5314,7 +5308,6 @@ DuskAudioProcessorEditor::DuskAudioProcessorEditor(DuskAudioProcessor& p)
                         filter1FormantSpreadDial, filter2FormantSpreadDial,
                         filter1FormantTiltDial, filter2FormantTiltDial })
     {
-        dial->slider.setCentreDetent(0.0, 2.0);
         dial->slider.setDoubleClickReturnValue(true, 0.0);
     }
     filter1FormantVowelDial->slider.setDoubleClickReturnValue(true, 0.0);
@@ -5389,7 +5382,6 @@ DuskAudioProcessorEditor::DuskAudioProcessorEditor(DuskAudioProcessor& p)
                         filter1PhaserSkewDial, filter2PhaserSkewDial,
                         filter1PhaserStereoDial, filter2PhaserStereoDial })
     {
-        dial->slider.setCentreDetent(0.0, 2.0);
         dial->slider.setDoubleClickReturnValue(true, 0.0);
     }
     filter1PhaserFrequencyDial->slider.setDoubleClickReturnValue(true, 1000.0);
@@ -5464,7 +5456,6 @@ DuskAudioProcessorEditor::DuskAudioProcessorEditor(DuskAudioProcessor& p)
                         filter1ModalExcitationDial,
                         filter2ModalExcitationDial })
     {
-        dial->slider.setCentreDetent(0.0, 2.0);
         dial->slider.setDoubleClickReturnValue(true,
             dial == filter1ModalDecayTiltDial
                 || dial == filter2ModalDecayTiltDial ? -25.0 : 0.0);
@@ -5522,7 +5513,6 @@ DuskAudioProcessorEditor::DuskAudioProcessorEditor(DuskAudioProcessor& p)
                         filter1SallenKeyComponentVariationDial,
                         filter2SallenKeyComponentVariationDial })
     {
-        dial->slider.setCentreDetent(0.0, 2.0);
         dial->slider.setDoubleClickReturnValue(true, 0.0);
     }
     filter1SallenKeyCellGainDial->slider.setDoubleClickReturnValue(true, 35.0);
@@ -5574,7 +5564,6 @@ DuskAudioProcessorEditor::DuskAudioProcessorEditor(DuskAudioProcessor& p)
                         filter1DiodeLadderStageTiltDial,
                         filter2DiodeLadderStageTiltDial })
     {
-        dial->slider.setCentreDetent(0.0, 2.0);
         dial->slider.setDoubleClickReturnValue(true, 0.0);
     }
     filter1DiodeLadderSaturationDial->slider.setDoubleClickReturnValue(true, 35.0);
@@ -5627,7 +5616,6 @@ DuskAudioProcessorEditor::DuskAudioProcessorEditor(DuskAudioProcessor& p)
                         filter1SteinerResonanceCurveDial,
                         filter2SteinerResonanceCurveDial })
     {
-        dial->slider.setCentreDetent(0.0, 2.0);
         dial->slider.setDoubleClickReturnValue(true, 0.0);
     }
     filter1SteinerDiodeDriveDial->slider.setDoubleClickReturnValue(true, 35.0);
@@ -5724,8 +5712,6 @@ DuskAudioProcessorEditor::DuskAudioProcessorEditor(DuskAudioProcessor& p)
     filter2Korg35ChipDriveDial->slider.setDoubleClickReturnValue(true, 35.0);
     filter1Korg35FeedbackClipDial->slider.setDoubleClickReturnValue(true, 30.0);
     filter2Korg35FeedbackClipDial->slider.setDoubleClickReturnValue(true, 30.0);
-    filter1Korg35BiasDial->slider.setCentreDetent(0.0, 2.0);
-    filter2Korg35BiasDial->slider.setCentreDetent(0.0, 2.0);
     filter1Korg35BiasDial->slider.setDoubleClickReturnValue(true, 0.0);
     filter2Korg35BiasDial->slider.setDoubleClickReturnValue(true, 0.0);
     filter1Korg35FeedbackToneDial->slider.setDoubleClickReturnValue(true, 35.0);
@@ -5805,7 +5791,6 @@ DuskAudioProcessorEditor::DuskAudioProcessorEditor(DuskAudioProcessor& p)
     for (auto* dial : { filter1SpectralShiftDial, filter2SpectralShiftDial,
                         filter1SpectralTiltDial, filter2SpectralTiltDial })
     {
-        dial->slider.setCentreDetent(0.0, 2.0);
         dial->slider.setDoubleClickReturnValue(true, 0.0);
     }
     for (auto* designerDial : std::array<Dial*, 148>
@@ -5932,13 +5917,12 @@ DuskAudioProcessorEditor::DuskAudioProcessorEditor(DuskAudioProcessor& p)
         "Set Filter 2's EQ Type gain independently from -18 to +18 dB.");
     for (auto* dial : { filter1GainDial, filter2GainDial })
     {
-        dial->slider.setCentreDetent(0.0, 0.8);
         dial->slider.setDoubleClickReturnValue(true, 0.0);
     }
     mixDial = addDial(
         "mix", "MIX",
         "Blend between the dry signal and Dusk's routed dual-filter effect path.");
-    mixDial->slider.setCentreDetent(50.0, 2.0);
+    mixDial->slider.setCentreDetent(50.0);
     mixDial->slider.setDoubleClickReturnValue(true, 50.0);
     mixDial->slider.textFromValueFunction = [](double value)
     {
@@ -5951,7 +5935,6 @@ DuskAudioProcessorEditor::DuskAudioProcessorEditor(DuskAudioProcessor& p)
     outputDial = addDial(
         "output", "OUT",
         "Adjust the final output level. The 0 dB position has a tactile detent.");
-    outputDial->slider.setCentreDetent(0.0, 0.6);
     outputDial->slider.setDoubleClickReturnValue(true, 0.0);
     themeDial = addDial(
         "", "THEME",
@@ -6063,7 +6046,7 @@ DuskAudioProcessorEditor::DuskAudioProcessorEditor(DuskAudioProcessor& p)
     browserMixDial->slider.setTextBoxStyle(
         juce::Slider::NoTextBox, false, 0, 0);
     browserMixDial->slider.getProperties().set("afterglowTopBarKnob", true);
-    browserMixDial->slider.setCentreDetent(50.0, 2.0);
+    browserMixDial->slider.setCentreDetent(50.0);
     browserMixDial->slider.setDoubleClickReturnValue(true, 50.0);
     browserMixDial->slider.textFromValueFunction = [](double value)
     {
@@ -6727,7 +6710,7 @@ DuskAudioProcessorEditor::DuskAudioProcessorEditor(DuskAudioProcessor& p)
     content.addAndMakeVisible(randomButton);
 
     information.setText(
-        "DUSK 1.33.11 | Theme and preset recall.",
+        "DUSK 1.33.12 | Theme and preset recall.",
         juce::dontSendNotification);
     information.setColour(juce::Label::textColourId,
                           juce::Colours::lightgrey);
@@ -6995,6 +6978,7 @@ DuskAudioProcessorEditor::Dial* DuskAudioProcessorEditor::addDial(
     {
         dial->attachment = std::make_unique<SliderAttachment>(
             processor.parameters, id, dial->slider);
+        dial->slider.configureBipolarDetent();
         if (auto* parameter = processor.parameters.getParameter(id))
         {
             const double initValue = parameter->convertFrom0to1(

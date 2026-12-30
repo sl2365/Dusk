@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(Dusk VERSION 1.33.11 LANGUAGES C CXX)
+project(Dusk VERSION 1.33.12 LANGUAGES C CXX)
 
 set(JUCE_DIR "${CMAKE_CURRENT_LIST_DIR}/../../_Tools/JUCE/_9.0.4")
 if(NOT EXISTS "${JUCE_DIR}/CMakeLists.txt")
@@ -8,7 +8,7 @@ endif()
 add_subdirectory("${JUCE_DIR}" "${CMAKE_BINARY_DIR}/JUCE")
 
 juce_add_plugin(Dusk
-    VERSION 1.33.11
+    VERSION 1.33.12
     COMPANY_NAME "sl23"
     BUNDLE_ID "com.sl23.dusk"
     IS_SYNTH FALSE
@@ -41,7 +41,7 @@ target_sources(Dusk PRIVATE
     DuskDiodeLadder.cpp DuskSteinerParker.cpp DuskVactrolLpg.cpp
     DuskKorg35.cpp DuskSpectralBank.cpp
     PluginEditor.cpp PluginEditor.h MidiLearnIcon.h CompactRadioStyle.h
-    ThemePalette.h ComponentThemeEditor.h ThemeBackdrop.h
+    ThemePalette.h ComponentThemeEditor.h ThemeBackdrop.h CentreDetent.h CentreDetentedSlider.h
     InterfaceStateLogic.h PresetStateCompatibility.h SequencerTargetOwnership.h
     DuskArchitectures.h DuskFilterTypes.h DuskSequencer.h)
 target_compile_features(Dusk PRIVATE cxx_std_17)

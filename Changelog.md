@@ -1,5 +1,12 @@
 # Dusk Changelog
 
+## 1.33.12 — Template v0.1.85 preset, detent and selector parity — 30 December 2026
+
+- Complete missing preset parameters from immutable factory defaults; preserve stable Dusk target choices and validate malformed values. Save completed current state on the next preset save.
+- Apply the exact Template v0.1.85 mirrored selector response to bool and choice targets in all three sequencer polarities, with thresholding of the shaped step before target depth. Cache selector counts outside the audio callback. New assignments start at full target depth.
+- Use the shared centre detent slider for all bipolar controls, including fine drag and wheel crossings. Remove former endpoint snapping and unipolar catches. Preserve explicit 50% MIX detents.
+- Windows build and PHI audio/visual verification outstanding.
+
 ## 1.33.11 — Theme project and preset recall — 16 December 2026
 
 - Save and restore the selected theme path and Hide Bar in each DAW/PHI instance state; load the theme file when restoring a project and retain the stored bar state. Refresh open editor after state restoration.

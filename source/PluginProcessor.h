@@ -786,6 +786,7 @@ private:
     dusk::sequencer::GateRouteEnvelopes sequencerGateEnvelopes;
     std::array<juce::RangedAudioParameter*, dusk::sequencer::targets.size()>
         sequencerTargetParameters {};
+    std::array<int, dusk::sequencer::targets.size()> sequencerSelectorChoiceCounts {};
     mutable std::array<std::atomic<float>, dusk::sequencer::targets.size()>
         sequencerAnimatedNormalised {};
 

@@ -434,7 +434,7 @@ Press the text on `SEQ` to show or hide the sequencer. Its green master LED enab
 
 #### Assigning targets
 
-Drag a parameter label marked `::` onto one of the selected bank's 16 target slots. The left knob sets individual modulation Depth; the right knob sets Phase from 0 to 360 degrees (360 is equivalent to 0). Their indicators use the Right gradient top / colour bar colour, and the LED enables or disables that assignment. Each parameter or shared filter knob position can belong to only one slot across all banks. When dragging an assigned target into another bank, Keep leaves it in place; Move transfers its Depth, Phase and enabled state. `ANIMATE` displays the resulting control movement without replacing stored parameter values.
+Drag a parameter label marked `::` onto one of the selected bank's 16 target slots. The left knob sets individual modulation Depth; the right knob sets Phase from 0 to 360 degrees (360 is equivalent to 0). Their indicators use the Right gradient top / colour bar colour, and the LED enables or disables that assignment. Switches and radio/choice targets respond to the visible step magnitude in Unipolar +, Unipolar - and Bipolar; at full target depth, values at or beyond ±50% turn binary switches on. The sequencer DEPTH shape is applied before this threshold. Each parameter or shared filter knob position can belong to only one slot across all banks. When dragging an assigned target into another bank, Keep leaves it in place; Move transfers its Depth, Phase and enabled state. `ANIMATE` displays the resulting control movement without replacing stored parameter values.
 
 #### Gate steps
 
@@ -444,11 +444,11 @@ User sequences are stored as `.duskseq` files in the portable Sequences folder.
 
 ### Presets and global controls
 
-- Open the preset browser with the list button. Dusk creates `Presets/Default/INIT.duskpreset` when absent and never overwrites an existing INIT; loading it restores the factory sound settings and 50% THEME position.
+- Open the preset browser with the list button. Dusk creates `Presets/Default/INIT.duskpreset` when absent and never overwrites an existing INIT; loading it restores the factory sound settings and 50% THEME position. Older presets with missing controls use factory values; saving writes a complete current-format preset.
 - Use Save to update the current preset or Save As to create a new `.duskpreset`. Dusk asks for explicit confirmation before either action overwrites an existing file.
 - Use the arrow buttons, keyboard Left/Right keys or mouse wheel over the preset name to step through presets.
 - Right-click a preset in the browser list for Copy, Paste and Delete. Delete asks for confirmation and moves the preset to the Windows Recycle Bin rather than permanently removing it.
-- MIX LOCK keeps the current MIX value when another preset is loaded. Main and browser MIX use the signed dry/wet scale (-100% dry, 0% balanced, 100% wet), without changing stored values. Hold Shift before dragging or scrolling a rotary or target-depth knob for finer adjustment.
+- MIX LOCK keeps the current MIX value when another preset is loaded. Main and browser MIX use the signed dry/wet scale (-100% dry, 0% balanced, 100% wet), without changing stored values. Hold Shift before dragging or scrolling a rotary or target-depth knob for finer adjustment. Bipolar knobs have a small zero-centre detent; unipolar knobs have no endpoint catch.
 - The global Power LED bypasses or enables Dusk processing.
 - Middle-click a knob to restore its factory Init value. Left-button double-click restores the value saved in the current preset; double-clicks with other mouse buttons are ignored.
 - **MIDI Learn:** Click the MIDI socket, select an outlined control and move a MIDI CC controller. Right-click to clear an assignment. WAVEFORM selects generated shapes; USER selects saved sequences. Phase, Depth and Gate envelope controls can also be learned. Bank-specific actions belong to their respective banks; Gate actions are shared.
