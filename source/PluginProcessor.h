@@ -3,6 +3,7 @@
 #include <JuceHeader.h>
 #include "DuskArchitectures.h"
 #include "DuskSequencer.h"
+#include "DuskEnvelope.h"
 #include "ThemePalette.h"
 #include <array>
 #include <complex>
@@ -21,6 +22,7 @@ public:
     void releaseResources() override;
     using juce::AudioProcessor::processBlock;
     void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+    void processBlockBypassed(juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
     bool isBusesLayoutSupported(const BusesLayout&) const override;
 
     juce::AudioProcessorEditor* createEditor() override;
@@ -56,6 +58,13 @@ public:
     {
         editorZoomPercent.store(juce::jlimit(75, 300, percent),
                                 std::memory_order_relaxed);
+    }
+    // Instance-only UI flags: bit 0 = open, bit 1 = ENV, bits 2–3 = bank.
+    int getEditorLowerPanelState() const noexcept { return editorLowerPanelState.load(std::memory_order_relaxed); }
+    void setEditorLowerPanelState(int state) noexcept
+    {
+        if (state >= 0 && state < 4 * dusk::sequencer::bankCount)
+            editorLowerPanelState.store(state, std::memory_order_relaxed);
     }
     // Message-thread-only component palette, never serialized with host or
     // effect-preset state.
@@ -110,10 +119,29 @@ public:
     bool commitSequencerTargetDrop(int targetChoice, int bank, dca::targetOwnership::Location expectedOwner);
     void randomiseSequencerTargets(int bank);
     void removeSequencerTarget(int bank, int slot);
+    bool addEnvelopeTarget(int choice);
+    void removeEnvelopeTarget(int slot);
+    bool isEnvelopeTargetAssigned(int choice) const noexcept;
+    juce::Colour envelopeColour() const noexcept { return duskTheme::colour(componentColours, duskTheme::envelopeTrace); }
+    std::array<std::uint32_t, dusk::envelope::historySize> envelopeDisplay() const noexcept;
+    bool isEnvelopeEffective() const noexcept
+    {
+        const auto stamp=lastProcessBlockMs.load(std::memory_order_relaxed);
+        return envEffective.load(std::memory_order_relaxed) && stamp!=0
+            && juce::Time::getMillisecondCounter()-stamp<=250u;
+    }
+    bool isEnvelopeExternalAvailable() const noexcept { return envExternalAvailable.load(std::memory_order_relaxed); }
     juce::Colour sequencerColour(int bank) const noexcept
     { return duskTheme::colour(componentColours, duskTheme::sequencerRole(bank)); }
     std::optional<float> getSequencerAnimatedNormalised(
         const juce::String& parameterId) const noexcept;
+    std::optional<float> getSequencerAnimatedNormalised(int choice) const noexcept;
+    struct TargetHighlights
+    {
+        dusk::sequencer::TargetLayout::Owners sequencerOwners {};
+        std::array<bool, dusk::sequencer::targets.size()+1> envelopeOwners {};
+    };
+    TargetHighlights getTargetHighlights() const noexcept;
 
     static std::complex<double> getCleanSvfResponse(
         double frequencyHz, double sampleRate, float cutoffHz,
@@ -278,6 +306,7 @@ private:
     void restoreMidiMappingsFromState(juce::ValueTree&);
     void notifyMidiMappingChanged();
     std::atomic<int> editorZoomPercent { 100 };
+    std::atomic<int> editorLowerPanelState { -1 };
     void loadDefaultInterfacePreferences();
     void stripInstanceProperties(juce::ValueTree&);
     void dispatchMidiValue(const juce::String&, int);
@@ -286,7 +315,7 @@ private:
     juce::ValueTree factoryParameterState;
     juce::Result completeCompatibleState(juce::ValueTree&, bool hostState);
     
-    static constexpr int stateSchemaVersion = 28;
+    static constexpr int stateSchemaVersion = 30;
     static constexpr int filterEngineCount = 2;
     static constexpr int channelCount = 2;
     static constexpr int maximumLadderStages = 8;
@@ -781,12 +810,29 @@ private:
     struct BankClock { double freePhase = 0.0; int heldNotes = 0; bool onceRunning = false; };
     std::array<BankClock, dusk::sequencer::bankCount> bankClocks {};
     // Four six-bit fields (three banks and Gate); zero denotes no active step.
+    std::atomic<std::uint32_t> lastProcessBlockMs { 0 };
+    std::atomic<bool> lastCallbackWasBypassed { false };
     std::atomic<std::uint32_t> sequencerDisplaySteps { 0 };
     std::array<dusk::sequencer::ModulationFrame, dusk::sequencer::bankCount> previousFrames {};
     dusk::sequencer::GateRouteEnvelopes sequencerGateEnvelopes;
     std::array<juce::RangedAudioParameter*, dusk::sequencer::targets.size()>
         sequencerTargetParameters {};
     std::array<int, dusk::sequencer::targets.size()> sequencerSelectorChoiceCounts {};
+    // Audio-thread state; GUI reads only the atomic graph and status snapshots.
+    dusk::envelope::Detector envDetector;
+    std::array<std::atomic<float>*, 8> envControls {};
+    std::array<std::atomic<float>*, dusk::envelope::slotCount> envChoices {}, envDepths {}, envEnabledSlots {};
+    std::array<float, dusk::sequencer::targets.size()+1> envAmounts {};
+    std::array<std::atomic<std::uint32_t>, dusk::envelope::historySize> envHistory {};
+    std::atomic<unsigned> envHistoryWrite { 0 };
+    std::atomic<bool> envEffective { false }, envExternalAvailable { false };
+    unsigned envHistoryCounter = 0;
+    float envBlockLevel = 0.0f, envDetectedPeak = 0.0f;
+    // Audio-thread-only cache; invalidated on processing reset/sample rate change.
+    std::array<float, 5> envCoefficientSettings { -1000, -1, -1, -1, -1 };
+    float envGain = 1, envAttackCoefficient = 0, envReleaseCoefficient = 0;
+    float envHPCoefficient = 0, envLPCoefficient = 0;
+    bool envLastExternal = false, envWasActive = false;
     mutable std::array<std::atomic<float>, dusk::sequencer::targets.size()>
         sequencerAnimatedNormalised {};
 

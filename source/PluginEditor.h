@@ -19,6 +19,7 @@ public:
     void paint(juce::Graphics&) override;
     void resized() override;
     void mouseDown(const juce::MouseEvent&) override;
+    void mouseDrag(const juce::MouseEvent&) override;
     void mouseEnter(const juce::MouseEvent&) override;
     bool keyPressed(const juce::KeyPress&) override;
 
@@ -123,6 +124,7 @@ private:
             return fullHelpTitle.isNotEmpty() ? fullHelpTitle : label.getText();
         }
         juce::String parameterId;
+        int targetChoice = 0;
     };
 
     class ResponseDisplay final : public juce::Component
@@ -569,6 +571,8 @@ private:
     void updatePresetNavigationDisplay();
     void updateEditorResizeLimits();
     void setSequencerOpen(bool);
+    void storeLowerPanelState();
+    void restoreLowerPanelView();
     void updateSequencerTargetHighlights();
     void updateAnimatedParameterDisplays();
     void randomiseEffectParameters();
@@ -626,6 +630,8 @@ private:
     bool filterModelBoxesReady = false;
     bool favouritesViewSelected = false;
     bool sequencerOpen = false;
+    bool envelopeViewSelected = false;
+    int selectedSequencerBank = 0;
     bool midiLearnOpen = false;
     bool previousPresetKeyDown = false;
     bool nextPresetKeyDown = false;

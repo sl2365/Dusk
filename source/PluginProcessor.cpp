@@ -322,10 +322,12 @@ int DuskAudioProcessor::distortionAlgorithmForChoice(int choice) noexcept
 DuskAudioProcessor::DuskAudioProcessor()
     : AudioProcessor(BusesProperties()
           .withInput("Input", juce::AudioChannelSet::stereo(), true)
+          .withInput("Sidechain", juce::AudioChannelSet::stereo(), false)
           .withOutput("Output", juce::AudioChannelSet::stereo(), true)),
       parameters(*this, nullptr, "DuskParameters", createParameterLayout())
 {
     bindParameterPointers();
+    for (auto& point : envHistory) point.store(0,std::memory_order_relaxed);
     for (auto& value : sequencerAnimatedNormalised)
         value.store(-1.0f, std::memory_order_relaxed);
     parameters.state.setProperty("schemaVersion", stateSchemaVersion, nullptr);
@@ -721,11 +723,11 @@ bool DuskAudioProcessor::swapFilterSettings()
         return false;
 
     const juce::ScopedLock lock(midiStateLock);
-    for (int bank = 0; bank < dusk::sequencer::bankCount; ++bank)
+    for (int bank = 0; bank <= dusk::sequencer::envBank; ++bank)
     for (int slot = 0; slot < dusk::sequencer::targetSlotCount; ++slot)
     {
-        auto* parameter = parameters.getParameter(
-            dusk::sequencer::targetParameterId(slot, bank));
+        auto* parameter = parameters.getParameter(bank == dusk::sequencer::envBank
+            ? dusk::sequencer::envTargetId(slot) : dusk::sequencer::targetParameterId(slot, bank));
         if (parameter == nullptr)
             return false;
         const int choice = juce::roundToInt(
@@ -790,6 +792,7 @@ void DuskAudioProcessor::stripInstanceProperties(juce::ValueTree& state)
 {
     // Presets never carry instance-only UI state, even if externally edited.
     state.removeProperty("editorZoomPercent", nullptr);
+    state.removeProperty("editorLowerPanelState", nullptr);
     state.removeProperty("hideBar", nullptr);
     state.removeProperty("themeFilePath", nullptr);
 
@@ -904,6 +907,8 @@ juce::Result DuskAudioProcessor::completeCompatibleState(juce::ValueTree& state,
         [](int schema)
         {
             if (schema == stateSchemaVersion) return static_cast<int>(targets.size());
+            if (schema == 29) return 215;
+            if (schema == 28) return 212;
             if (schema == 27) return 198;
             return -1;
         },
@@ -927,6 +932,21 @@ juce::Result DuskAudioProcessor::completeCompatibleState(juce::ValueTree& state,
                 owned[key] = true;
                 break;
             }
+    owned.fill(false);
+    for (int slot=0; slot<dusk::envelope::slotCount; ++slot)
+        for (int i=0; i<state.getNumChildren(); ++i)
+        {
+            auto field=state.getChild(i);
+            if (field.getProperty("id").toString()!=envTargetId(slot)) continue;
+            const int choice=static_cast<int>(field.getProperty("value"));
+            if (choice!=0 && !isEnvelopeDestination(choice))
+                return juce::Result::fail("Invalid envelope destination.");
+            const int key=canonicalTargetChoice(choice);
+            if (key!=0 && owned[static_cast<size_t>(key)])
+                return juce::Result::fail("Duplicate envelope destination.");
+            owned[static_cast<size_t>(key)]=true;
+            break;
+        }
     return juce::Result::ok();
 }
 
@@ -2218,6 +2238,44 @@ DuskAudioProcessor::createParameterLayout()
     addSpectralParameters(1);
     addSpectralParameters(2);
 
+    // Envelope follower is independent of the three sequencer banks and Gate.
+    const auto envFloat = [&](const char* id, const char* name, float lo, float hi, float interval, float def,
+                              const char* unit, int decimals, bool skew)
+    {
+        auto range = juce::NormalisableRange<float>(lo, hi, interval);
+        if (skew) range.setSkewForCentre(std::sqrt(lo * hi));
+        const juce::String suffix(unit);
+        auto attrs = juce::AudioParameterFloatAttributes().withLabel(suffix)
+            .withStringFromValueFunction([suffix, decimals](float v, int) { return juce::String(v, v==0.0f?0:decimals) + suffix; })
+            .withValueFromStringFunction([](const juce::String& text) { return text.getFloatValue(); });
+        layout.push_back(std::make_unique<APF>(juce::ParameterID(id, 1), name, range, def, attrs));
+    };
+    envFloat("envSensitivity", "Envelope Sensitivity", -24, 24, 0.1f, 0, " dB", 1, false);
+    envFloat("envAttack", "Envelope Attack", 1, 500, 0.1f, 10, " ms", 1, true);
+    envFloat("envRelease", "Envelope Release", 1, 2000, 0.1f, 80, " ms", 1, true);
+    envFloat("envHP", "Envelope Detection HP", 20, 20000, 1, 20, " Hz", 0, true);
+    envFloat("envLP", "Envelope Detection LP", 20, 20000, 1, 20000, " Hz", 0, true);
+    envFloat("envDepth", "Envelope Depth", -100, 100, 0.1f, 100, "%", 1, false);
+    layout.push_back(std::make_unique<APB>(juce::ParameterID("envEnabled", 1), "Envelope On", false));
+    layout.push_back(std::make_unique<APB>(juce::ParameterID("envExternal", 1), "Envelope External", false));
+    juce::StringArray envTargetNames { "None" };
+    for (int choice = 1; choice <= static_cast<int>(dusk::sequencer::targets.size()); ++choice)
+        envTargetNames.add(dusk::sequencer::targetName(choice));
+    for (int slot = 0; slot < dusk::envelope::slotCount; ++slot)
+    {
+        using namespace dusk::sequencer;
+        layout.push_back(std::make_unique<APC>(juce::ParameterID(envTargetId(slot), 1),
+            "Envelope Target " + juce::String(slot+1), envTargetNames, 0,
+            juce::AudioParameterChoiceAttributes().withAutomatable(false)));
+        layout.push_back(std::make_unique<APB>(juce::ParameterID(envTargetEnabledId(slot), 1),
+            "Envelope Target " + juce::String(slot+1) + " Enabled", true));
+        layout.push_back(std::make_unique<APF>(juce::ParameterID(envTargetDepthId(slot), 1),
+            "Envelope Target " + juce::String(slot+1) + " Depth",
+            juce::NormalisableRange<float>(0, 1, 0.0005f), 1.0f,
+            juce::AudioParameterFloatAttributes()
+                .withStringFromValueFunction([](float v, int) { return juce::String(v*200.0f-100.0f, v==0.5f?0:1)+"%"; })
+                .withValueFromStringFunction([](const juce::String& v) { return (v.getFloatValue()+100.0f)/200.0f; })));
+    }
     return { layout.begin(), layout.end() };
 }
 
@@ -2546,6 +2604,14 @@ void DuskAudioProcessor::bindParameterPointers()
     raw.sequencerGateMode = bind("sequencerGateMode");
     for (int step = 0; step < dusk::sequencer::stepCount; ++step)
         raw.sequencerGateSteps[static_cast<size_t>(step)] = bind(dusk::sequencer::gateStepParameterId(step));
+    const std::array<const char*, 8> envIds { "envSensitivity","envAttack","envRelease","envHP","envLP","envDepth","envEnabled","envExternal" };
+    for (size_t i=0; i<envIds.size(); ++i) envControls[i] = bind(envIds[i]);
+    for (int i=0; i<dusk::envelope::slotCount; ++i)
+    {
+        envChoices[static_cast<size_t>(i)] = bind(dusk::sequencer::envTargetId(i));
+        envDepths[static_cast<size_t>(i)] = bind(dusk::sequencer::envTargetDepthId(i));
+        envEnabledSlots[static_cast<size_t>(i)] = bind(dusk::sequencer::envTargetEnabledId(i));
+    }
     for (size_t target = 0; target < dusk::sequencer::targets.size(); ++target)
     {
         const auto& info = dusk::sequencer::targets[target];
@@ -2717,6 +2783,64 @@ void DuskAudioProcessor::randomiseSequencerTargets(int bank)
     updateHostDisplay(juce::AudioProcessorListener::ChangeDetails().withNonParameterStateChanged(true));
 }
 
+DuskAudioProcessor::TargetHighlights DuskAudioProcessor::getTargetHighlights() const noexcept
+{
+    using namespace dusk::sequencer;
+    TargetHighlights result;
+    result.sequencerOwners = sequencerTargetLayout().owners();
+    for (auto* target : envChoices)
+    {
+        const auto choice = juce::roundToInt(load(target));
+        if (isEnvelopeDestination(choice))
+            result.envelopeOwners[static_cast<size_t>(canonicalTargetChoice(choice))] = true;
+    }
+    return result;
+}
+
+bool DuskAudioProcessor::isEnvelopeTargetAssigned(int choice) const noexcept
+{
+    using namespace dusk::sequencer;
+    if (!isEnvelopeDestination(choice)) return false;
+    const int canonical=canonicalTargetChoice(choice);
+    for (auto* target : envChoices)
+        if (canonicalTargetChoice(juce::roundToInt(load(target)))==canonical) return true;
+    return false;
+}
+
+bool DuskAudioProcessor::addEnvelopeTarget(int choice)
+{
+    using namespace dusk::sequencer;
+    if (!isEnvelopeDestination(choice) || isEnvelopeTargetAssigned(choice)) return false;
+    const juce::ScopedLock lock(midiStateLock);
+    for (int slot=0;slot<dusk::envelope::slotCount;++slot)
+        if (load(envChoices[static_cast<size_t>(slot)])==0)
+        {
+            setSequencerTargetValue(envTargetDepthId(slot),1);
+            setSequencerTargetValue(envTargetEnabledId(slot),1);
+            setSequencerTargetValue(envTargetId(slot),static_cast<float>(choice));
+            updateHostDisplay(juce::AudioProcessorListener::ChangeDetails().withNonParameterStateChanged(true));
+            return true;
+        }
+    return false;
+}
+
+void DuskAudioProcessor::removeEnvelopeTarget(int slot)
+{
+    if (slot<0 || slot>=dusk::envelope::slotCount) return;
+    setSequencerTargetValue(dusk::sequencer::envTargetId(slot),0);
+    updateHostDisplay(juce::AudioProcessorListener::ChangeDetails().withNonParameterStateChanged(true));
+}
+
+std::array<std::uint32_t, dusk::envelope::historySize> DuskAudioProcessor::envelopeDisplay() const noexcept
+{
+    std::array<std::uint32_t, dusk::envelope::historySize> result {};
+    if (!isEnvelopeEffective()) return result;
+    auto write=envHistoryWrite.load(std::memory_order_acquire);
+    for (size_t i=0;i<result.size();++i)
+        result[i]=envHistory[(write+i)%result.size()].load(std::memory_order_relaxed);
+    return result;
+}
+
 bool DuskAudioProcessor::isSequencerTargetAssigned(int targetChoice) const noexcept
 { return assignedSequencerBank(targetChoice) >= 0; }
 float DuskAudioProcessor::applySequencerFrames(int targetChoice, float baseValue,
@@ -2729,21 +2853,45 @@ float DuskAudioProcessor::applySequencerFrames(int targetChoice, float baseValue
     bool assigned = false;
     for (const auto& frame : frames) assigned = assigned || frame[static_cast<size_t>(frameChoice)].assigned;
     auto& animated = sequencerAnimatedNormalised[static_cast<size_t>(targetChoice - 1)];
-    if (!assigned) { animated.store(-1.0f, std::memory_order_relaxed); return baseValue; }
+    const float envAmount = envAmounts[static_cast<size_t>(frameChoice)];
+    const bool envAssigned = envAmount != 0.0f;
+    if (!assigned && !envAssigned) { animated.store(-1.0f, std::memory_order_relaxed); return baseValue; }
     const float base = juce::jlimit(0.0f, 1.0f, parameter->convertTo0to1(baseValue));
     const int selectorChoiceCount = sequencerSelectorChoiceCounts[static_cast<size_t>(targetChoice - 1)];
-    const float value = dusk::sequencer::combineModulation(base, frames, frameChoice, selectorChoiceCount);
+    float value = targetChoice == dusk::sequencer::bypassTargetChoice
+        ? dusk::sequencer::combineBypassAsPower(base, frames)
+        : dusk::sequencer::combineModulation(base, frames, frameChoice, selectorChoiceCount);
+    if (envAssigned)
+    {
+        if (selectorChoiceCount == 0)
+            value = dusk::envelope::modulate(value,envBlockLevel,envAmount);
+        else if (std::abs(envAmount)>=0.5f)
+        {
+            const bool on=(envBlockLevel>=0.5f)==(envAmount>0.0f);
+            value=(on != (targetChoice==dusk::sequencer::bypassTargetChoice)) ? 1.0f : 0.0f;
+        }
+    }
     const float actual = parameter->convertFrom0to1(value);
     animated.store(selectorChoiceCount > 0 ? parameter->convertTo0to1(actual) : value, std::memory_order_relaxed);
     return actual;
 }
 std::optional<float> DuskAudioProcessor::getSequencerAnimatedNormalised(const juce::String& parameterId) const noexcept
 {
-    const int choice = dusk::sequencer::targetChoiceForParameter(parameterId);
-    if (choice <= 0 || choice > static_cast<int>(sequencerAnimatedNormalised.size())
-        || load(raw.bypass) >= 0.5f || load(masterSequencerEnabled) < 0.5f || !isSequencerTargetAssigned(choice)) return std::nullopt;
+    return getSequencerAnimatedNormalised(dusk::sequencer::targetChoiceForParameter(parameterId));
+}
+
+std::optional<float> DuskAudioProcessor::getSequencerAnimatedNormalised(int choice) const noexcept
+{
+    if (choice <= 0 || choice > static_cast<int>(sequencerAnimatedNormalised.size())) return std::nullopt;
+    // Most controls are not modulated. Avoid ownership scans for those
+    // whose audio-thread animation snapshot is already inactive.
     const float value = sequencerAnimatedNormalised[static_cast<size_t>(choice - 1)].load(std::memory_order_relaxed);
     if (!std::isfinite(value) || value < 0.0f) return std::nullopt;
+    if ((!(load(masterSequencerEnabled) >= 0.5f && isSequencerTargetAssigned(choice))
+            && !(isEnvelopeEffective() && isEnvelopeTargetAssigned(choice)))
+        || lastCallbackWasBypassed.load(std::memory_order_relaxed)) return std::nullopt;
+    const auto lastCallback = lastProcessBlockMs.load(std::memory_order_relaxed);
+    if (lastCallback == 0 || juce::Time::getMillisecondCounter() - lastCallback > 250u) return std::nullopt;
     return juce::jlimit(0.0f, 1.0f, value);
 }
 
@@ -2752,9 +2900,10 @@ bool DuskAudioProcessor::isBusesLayoutSupported(
 {
     const auto input = layouts.getMainInputChannelSet();
     const auto output = layouts.getMainOutputChannelSet();
+    const auto sidechain=layouts.getChannelSet(true,1);
     return input == output
-        && (output == juce::AudioChannelSet::mono()
-            || output == juce::AudioChannelSet::stereo());
+        && (output == juce::AudioChannelSet::mono() || output == juce::AudioChannelSet::stereo())
+        && (sidechain.isDisabled() || sidechain == juce::AudioChannelSet::mono() || sidechain == juce::AudioChannelSet::stereo());
 }
 
 void DuskAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
@@ -3498,6 +3647,16 @@ void DuskAudioProcessor::resetProcessingState() noexcept
 {
     resetDistortionState();
     resetFilterState();
+    envDetector.reset();
+    envCoefficientSettings.fill(-1000.0f);
+    envAmounts.fill(0);
+    envBlockLevel=0;
+    envWasActive=false;
+    envEffective.store(false,std::memory_order_relaxed);
+    envHistoryCounter=0;
+    envDetectedPeak=0;
+    for(auto& cell:envHistory) cell.store(0,std::memory_order_relaxed);
+    envHistoryWrite.store(0,std::memory_order_release);
 }
 
 std::complex<double> DuskAudioProcessor::getCleanSvfResponse(
@@ -4752,13 +4911,17 @@ float DuskAudioProcessor::sanitiseSample(float sample, float limit) noexcept
 void DuskAudioProcessor::processBlock(
     juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
+    lastProcessBlockMs.store(
+        juce::Time::getMillisecondCounter(), std::memory_order_relaxed);
+    lastCallbackWasBypassed.store(false, std::memory_order_relaxed);
     juce::ScopedNoDenormals noDenormals;
     captureMidiCC(midi);
     const int sampleCount = buffer.getNumSamples();
-    const int hostChannels = buffer.getNumChannels();
+    auto mainOutput = getBusBuffer(buffer, false, 0);
+    const int hostChannels = mainOutput.getNumChannels();
     const int activeChannels = juce::jmin(channelCount, hostChannels);
     for (int channel = activeChannels; channel < hostChannels; ++channel)
-        buffer.clear(channel, 0, sampleCount);
+        mainOutput.clear(channel, 0, sampleCount);
     if (sampleCount <= 0 || activeChannels <= 0)
         return;
     if (pendingProcessingReset.exchange(false, std::memory_order_acq_rel))
@@ -4970,6 +5133,72 @@ void DuskAudioProcessor::processBlock(
     }
     const auto sequenced = [this, &frames](int target, const std::atomic<float>* parameter)
     { return applySequencerFrames(target, load(parameter), frames); };
+    // Evaluate envelope controls AFTER the sequencer, then scan only the
+    // chosen input bus before writing any output. Never feed ENV back to
+    // sequencer or ENV controls. Effect destinations combine in that order.
+    envAmounts.fill(0.0f);
+    const bool envOn=sequenced(envEnabledTargetChoice,envControls[6])>=0.5f;
+    const bool external=sequenced(envExternalTargetChoice,envControls[7])>=0.5f;
+    const bool sideAvailable=getBusCount(true)>1 && getChannelCountOfBus(true,1)>0;
+    envExternalAvailable.store(sideAvailable,std::memory_order_relaxed);
+    const bool envActive=envOn && (!external || sideAvailable);
+    envEffective.store(envActive,std::memory_order_relaxed);
+    const float sens=sequenced(envSensitivityTargetChoice,envControls[0]);
+    const float att=sequenced(envAttackTargetChoice,envControls[1]);
+    const float rel=sequenced(envReleaseTargetChoice,envControls[2]);
+    const float hp=sequenced(envHPTargetChoice,envControls[3]);
+    const float lp=sequenced(envLPTargetChoice,envControls[4]);
+    const float depth=sequenced(envDepthTargetChoice,envControls[5])*0.01f;
+    if (envActive)
+    {
+        if (!envWasActive || external!=envLastExternal) { envDetector.reset(); envDetectedPeak=0; envHistoryCounter=0; }
+        if (sens != envCoefficientSettings[0]) envGain = juce::Decibels::decibelsToGain(sens);
+        if (att != envCoefficientSettings[1]) envAttackCoefficient = dusk::envelope::timeCoefficient(att,currentSampleRate);
+        if (rel != envCoefficientSettings[2]) envReleaseCoefficient = dusk::envelope::timeCoefficient(rel,currentSampleRate);
+        if (hp != envCoefficientSettings[3]) envHPCoefficient = onePoleCoefficient(hp,currentSampleRate);
+        if (lp != envCoefficientSettings[4]) envLPCoefficient = onePoleCoefficient(lp,currentSampleRate);
+        envCoefficientSettings = { sens, att, rel, hp, lp };
+        const bool highPass = hp > 20, lowPass = lp < 20000;
+        const auto input=getBusBuffer(buffer,true,external?1:0);
+        const auto* inL=input.getReadPointer(0);
+        const auto* inR=input.getNumChannels()>1?input.getReadPointer(1):inL;
+        const unsigned graphPeriod=static_cast<unsigned>(juce::jmax(1.0,currentSampleRate/100.0));
+        for(int sample=0;sample<sampleCount;++sample)
+        {
+            float detected=0;
+            envBlockLevel=envDetector.step(inL[sample], inR[sample], envHPCoefficient, envLPCoefficient,
+                highPass, lowPass, envGain, envAttackCoefficient, envReleaseCoefficient, detected);
+            envDetectedPeak=juce::jmax(envDetectedPeak,detected);
+            if (++envHistoryCounter>=graphPeriod)
+            {
+                envHistoryCounter=0;
+                const auto write=envHistoryWrite.load(std::memory_order_relaxed);
+                envHistory[write % envHistory.size()].store(dusk::envelope::pack(envDetectedPeak,envBlockLevel),std::memory_order_relaxed);
+                envHistoryWrite.store((write+1)%static_cast<unsigned>(envHistory.size()),std::memory_order_release);
+                envDetectedPeak=0;
+            }
+        }
+        std::array<bool,dusk::sequencer::targets.size()+1> envOwned {};
+        for (size_t slot=0;slot<envChoices.size();++slot)
+        {
+            const int choice=juce::roundToInt(load(envChoices[slot]));
+            if (!isEnvelopeDestination(choice) || load(envEnabledSlots[slot])<0.5f) continue;
+            const auto key=static_cast<size_t>(canonicalTargetChoice(choice));
+            if (!envOwned[key]) { envOwned[key]=true; envAmounts[key]=depth*(2.0f*load(envDepths[slot])-1.0f); }
+        }
+    }
+    else
+    {
+        envBlockLevel=0;
+        if (envWasActive)
+        {
+            envDetector.reset();
+            for (auto& cell:envHistory) cell.store(0,std::memory_order_relaxed);
+        }
+    }
+    envWasActive=envActive;
+    envLastExternal=external;
+
     driveValue[0].setTargetValue(juce::jlimit(
         0.0f, 1.0f, sequenced(
             dusk::sequencer::filter1DriveTargetChoice,
@@ -5727,15 +5956,16 @@ void DuskAudioProcessor::processBlock(
             dusk::sequencer::filter2SlopeTargetChoice,
             raw.filter2Slope)));
     filterEnabledValue[0].setTargetValue(
-        load(raw.filter1Enabled) >= 0.5f ? 1.0f : 0.0f);
+        sequenced(dusk::sequencer::filter1EnabledTargetChoice, raw.filter1Enabled) >= 0.5f ? 1.0f : 0.0f);
     filterEnabledValue[1].setTargetValue(
-        load(raw.filter2Enabled) >= 0.5f ? 1.0f : 0.0f);
+        sequenced(dusk::sequencer::filter2EnabledTargetChoice, raw.filter2Enabled) >= 0.5f ? 1.0f : 0.0f);
     mixValue.setTargetValue(juce::jlimit(
         0.0f, 1.0f, sequenced(dusk::sequencer::mixTargetChoice,
             raw.mix) * 0.01f));
     outputGainValue.setTargetValue(juce::Decibels::decibelsToGain(
         sequenced(dusk::sequencer::outputTargetChoice, raw.output)));
-    bypassValue.setTargetValue(load(raw.bypass) >= 0.5f ? 1.0f : 0.0f);
+    const bool sequencedBypass = sequenced(dusk::sequencer::bypassTargetChoice, raw.bypass) >= 0.5f;
+    bypassValue.setTargetValue(sequencedBypass ? 1.0f : 0.0f);
 
     const std::array<const std::atomic<float>*, filterEngineCount> types {
         raw.filter1DistortionType, raw.filter2DistortionType
@@ -5802,7 +6032,7 @@ void DuskAudioProcessor::processBlock(
             load(raw.filter2DistortionPlacement))))
     };
 
-    if (load(raw.bypass) >= 0.5f
+    if (sequencedBypass
         && ! bypassValue.isSmoothing()
         && bypassValue.getCurrentValue() >= 0.999999f
         && !gateEnabled && sequencerGateEnvelopes.open())
@@ -6030,8 +6260,8 @@ void DuskAudioProcessor::processBlock(
         }
     }
 
-    auto* left = buffer.getWritePointer(0);
-    auto* right = activeChannels > 1 ? buffer.getWritePointer(1) : nullptr;
+    auto* left = mainOutput.getWritePointer(0);
+    auto* right = activeChannels > 1 ? mainOutput.getWritePointer(1) : nullptr;
     for (int sample = 0; sample < sampleCount; ++sample)
     {
         const float dryL = left[sample];
@@ -6141,12 +6371,26 @@ void DuskAudioProcessor::processBlock(
     }
 }
 
+void DuskAudioProcessor::processBlockBypassed(
+    juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
+{
+    lastProcessBlockMs.store(
+        juce::Time::getMillisecondCounter(), std::memory_order_relaxed);
+    lastCallbackWasBypassed.store(true, std::memory_order_relaxed);
+    envEffective.store(false,std::memory_order_relaxed);
+    sequencerDisplaySteps.store(0, std::memory_order_relaxed);
+    captureMidiCC(midi);
+    juce::AudioProcessor::processBlockBypassed(buffer, midi);
+}
+
 void DuskAudioProcessor::getStateInformation(juce::MemoryBlock& destination)
 {
     const juce::ScopedLock lock(midiStateLock);
     auto state = parameters.copyState();
     state.setProperty("schemaVersion", stateSchemaVersion, nullptr);
     state.setProperty("editorZoomPercent", getEditorZoomPercent(), nullptr);
+    if (const int lowerPanel = getEditorLowerPanelState(); lowerPanel >= 0)
+        state.setProperty("editorLowerPanelState", lowerPanel, nullptr);
     writeMidiMappingsToState(state);
     if (const auto xml = state.createXml())
         copyXmlToBinary(*xml, destination);
@@ -6167,6 +6411,13 @@ void DuskAudioProcessor::setStateInformation(const void* data, int size)
     if (hasBar && barText != "0" && barText != "1") return;
     const auto selectedTheme = state.getProperty("themeFilePath", juce::String()).toString();
     if (selectedTheme.length() > 2048) return;
+    // Read optional UI metadata before completing the parameter schema.
+    double lowerPanel = -1.0;
+    const bool validLowerPanel = state.hasProperty("editorLowerPanelState")
+        && dca::presetState::number(state.getProperty("editorLowerPanelState"), lowerPanel)
+        && lowerPanel >= 0.0 && lowerPanel < 4 * dusk::sequencer::bankCount
+        && std::floor(lowerPanel) == lowerPanel;
+    state.removeProperty("editorLowerPanelState", nullptr);
     if (completeCompatibleState(state, true).failed())
         return;
     if (!validateSequencerTargetState(state)) return;
@@ -6186,8 +6437,10 @@ void DuskAudioProcessor::setStateInformation(const void* data, int size)
     if (hasBlend) componentColours.themePercent = savedBlend;
     themeRevision.fetch_add(1, std::memory_order_relaxed);
     restoreMidiMappingsFromState(state);
+    if (validLowerPanel) setEditorLowerPanelState(static_cast<int>(lowerPanel));
     setEditorZoomPercent(static_cast<int>(state.getProperty("editorZoomPercent", getEditorZoomPercent())));
     state.removeProperty("editorZoomPercent", nullptr);
+    state.removeProperty("editorLowerPanelState", nullptr);
     if (componentColours.themePercent)
         state.setProperty("themePercent", *componentColours.themePercent, nullptr);
     state.setProperty("hideBar", componentColours.hideBar ? 1 : 0, nullptr);

@@ -74,7 +74,7 @@ struct TargetInfo
     TargetResponse response = TargetResponse::automatic;
 };
 
-inline constexpr std::array<TargetInfo, 212> targets
+inline constexpr std::array<TargetInfo, 223> targets
 {{
     { "mix", "Dry / Wet" },
     { "output", "Output" },
@@ -287,7 +287,18 @@ inline constexpr std::array<TargetInfo, 212> targets
     { "sequencerStart_b3", "S3 Start" },
     { "sequencerEnd_b3", "S3 End" },
     { "sequencerGateAttack", "Gate Att" },
-    { "sequencerGateRelease", "Gate Rel" }
+    { "sequencerGateRelease", "Gate Rel" },
+    { "filter1Enabled", "F1 Power" },
+    { "filter2Enabled", "F2 Power" },
+    { "bypass", "Bypass" },
+    { "envSensitivity", "ENV Sens" },
+    { "envAttack", "ENV Attack" },
+    { "envRelease", "ENV Release" },
+    { "envHP", "ENV HP" },
+    { "envLP", "ENV LP" },
+    { "envDepth", "ENV Depth" },
+    { "envEnabled", "ENV Power" },
+    { "envExternal", "ENV Source" }
 }};
 
 inline constexpr int mixTargetChoice = 1;
@@ -491,6 +502,26 @@ inline constexpr int filter2SpectralTiltTargetChoice = 198;
 
 inline constexpr int sequencerGateAttackTargetChoice = 211;
 inline constexpr int sequencerGateReleaseTargetChoice = 212;
+inline constexpr int filter1EnabledTargetChoice = 213;
+inline constexpr int filter2EnabledTargetChoice = 214;
+inline constexpr int bypassTargetChoice = 215;
+inline constexpr int envSensitivityTargetChoice = 216;
+inline constexpr int envAttackTargetChoice = 217;
+inline constexpr int envReleaseTargetChoice = 218;
+inline constexpr int envHPTargetChoice = 219;
+inline constexpr int envLPTargetChoice = 220;
+inline constexpr int envDepthTargetChoice = 221;
+inline constexpr int envEnabledTargetChoice = 222;
+inline constexpr int envExternalTargetChoice = 223;
+inline constexpr int envBank = 3; // UI only; never a sequencer clock.
+inline constexpr bool isEnvelopeDestination(int choice) noexcept
+{
+    return (choice >= 1 && choice <= 8) || (choice >= 17 && choice <= 198)
+        || (choice >= 213 && choice <= 215);
+}
+inline juce::String envTargetId(int slot) { return "envTarget" + juce::String(slot + 1); }
+inline juce::String envTargetDepthId(int slot) { return envTargetId(slot) + "_depth"; }
+inline juce::String envTargetEnabledId(int slot) { return envTargetId(slot) + "_enabled"; }
 inline constexpr int bankControlChoice(int baseChoice, int bank) noexcept
 {
     return bank == 0 ? baseChoice : 199 + (bank - 1) * 6 + baseChoice - sequencerAttackTargetChoice;
@@ -1340,6 +1371,11 @@ struct TargetLayout : SharedTargetLayout
 inline bool isTargetAssignmentId(const juce::String& id)
 {
     const auto base = baseId(id);
+    if (base.startsWith("envTarget"))
+    {
+        const auto envNumber = base.substring(9);
+        return envNumber.isNotEmpty() && envNumber.containsOnly("0123456789");
+    }
     if (!base.startsWith("seqTarget")) return false;
     const auto number = base.substring(9);
     return number.isNotEmpty() && number.containsOnly("0123456789");
@@ -1435,6 +1471,14 @@ inline float combineModulation(float base, const std::array<ModulationFrame, ban
                 ? mirroredSelectorNormalised(base, sample, selectorChoiceCount) : modulatedNormalised(base, sample));
     }
     return juce::jlimit(0.0f, 1.0f, base);
+}
+// The visible Power LED is the opposite of the stored Bypass parameter.
+// Evaluate the shared switch threshold in Power space, then return Bypass
+// space to the existing audio crossfade and animation code.
+inline float combineBypassAsPower(float baseBypass,
+    const std::array<ModulationFrame, bankCount>& frames) noexcept
+{
+    return 1.0f - combineModulation(1.0f - baseBypass, frames, bypassTargetChoice, 2);
 }
 inline double beatsForRate(int rateIndex) noexcept
 {

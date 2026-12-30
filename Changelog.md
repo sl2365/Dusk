@@ -1,5 +1,29 @@
 # Dusk Changelog
 
+## 1.34.1 — ENV layout, view recall and CPU efficiency — 30 December 2026
+
+- Match the ENV rotary size to the Gate controls, enlarge the graph and enclose the display and controls in a themed border. Move both waveform menus 5 px left.
+- Remember ENV/SEQ view, expanded state and selected bank per instance across editor recreation and host project recall; presets remain independent.
+- Smooth non-linear rotary travel without endpoint catches, preserving parameter ranges, automation, midpoint, legal increments, the existing bipolar centre detent and Shift precision. Animate using the matching display mapping.
+- Cache unchanged detector coefficients, batch GUI target ownership lookups, skip unneeded animation scans, suspend hidden editor visual work and repaint the ENV graph only when its contents/status change. No filter DSP or modulation algorithms changed.
+- Standalone numeric checks passed; Windows build and PHI visual/audio/CPU testing remain outstanding.
+
+## 1.34.0 — Envelope follower and sidechain — 30 December 2026
+
+- Add an independent INT/EXT envelope follower with optional mono/stereo sidechain input, Sensitivity, Attack, Release, detection HP/LP and bipolar global Depth. External input is detected only and never mixed into the main output.
+- Add a read-only, dual-trace live graph and 16 independent effect destinations with bipolar per-target Depth. Sequence ENV controls and power/source buttons without creating feedback paths; apply ENV after sequencers. Preserve all three banks and Gate while changing views.
+- Reorder the lower-panel header: ENV power/radio to the right of existing bank selectors; Host Sync and Animate vertically below; WAVEFORM and USER stacked. ENV replaces just the 554 × 136 grid, leaving existing sequencer target and timing positions unchanged.
+- Add two theme roles, MIDI Learn/automation, preset recall and factory off state. Append eight sequencer target IDs and upgrade to schema 30, retaining older mappings. SWAP exchanges filter-specific ENV targets too.
+- Standalone detector and sequencer/Gate numeric regression tests passed; full JUCE/Windows build, host routing, audio audition and all-zoom visual verification remain outstanding.
+
+## 1.33.13 — Template v0.1.86 Link and sequencer power targets — 30 December 2026
+
+- Port the circular Start/End Link glyph, themed paint, hit test and MIDI Learn outline directly from Template v0.1.86.
+- Make both filter power LEDs and the main Power button draggable sequencer targets. Use Afterglow v1.98.8 mirrored power polarity for Bypass, preserving the host parameter and existing audio crossfades. ANIMATE displays effective LED states without writing parameters.
+- Keep LED halos concentric and within their paint bounds at every GUI zoom. Retain the existing LED sizes and layout.
+- Preserve existing target IDs and accept schema 27 and 28 presets; append the three new power targets in schema 29. Retain the Template v0.1.85 preset completion, detents and selector logic unchanged.
+- Windows build and PHI visual/audio tests remain outstanding.
+
 ## 1.33.12 — Template v0.1.85 preset, detent and selector parity — 30 December 2026
 
 - Complete missing preset parameters from immutable factory defaults; preserve stable Dusk target choices and validate malformed values. Save completed current state on the next preset save.

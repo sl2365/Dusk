@@ -15,7 +15,7 @@
 
 # Introduction
 
-Dusk is a dual creative-filter VST3 by Dead Channel Audio. Each filter combines standard response controls with a selectable DSP architecture, editable architecture-specific Designer settings, its own distortion stage and sequencer modulation.
+Dusk is a dual creative-filter VST3 by Dead Channel Audio. Each filter combines standard response controls with a selectable DSP architecture, editable architecture-specific Designer settings, its own distortion stage, sequencer modulation and an independent input/sidechain envelope follower.
 
 Credits: Many thanks to Artvera for the logo and background graphics.
 
@@ -424,7 +424,7 @@ Press the text on `SEQ` to show or hide the sequencer. Its green master LED enab
 
 - Draw steps by clicking or dragging vertically, or scroll to adjust them. The help strip shows the step number and value. Hold Shift for one-fifth adjustment; Shift-drag edits one step relative to its current value. Scroll up raises the bar and down lowers it in every polarity mode.
 - Use WAVEFORM to replace the grid with a generated shape, or USER to recall a saved `.duskseq` pattern.
-- Set Start and End to restrict the active range; enable the link button to move that range without changing its length.
+- Set Start and End to restrict the active range; enable the circular chain-link button to move that range without changing its length.
 - Choose Bounce, Forward, Once, Played, Random or Reverse. ONCE starts at the selected Start step on each MIDI note-on, plays to End once, then stops modulation and opens Gate until another note-on. HOST SYNC uses the host tempo in ONCE without locking its position to the host timeline.
 - Enable Host Sync for tempo-locked rates, or disable it for the free/played behaviour.
 - SQ ATT and SQ REL smooth rising and falling modulation changes.
@@ -434,7 +434,20 @@ Press the text on `SEQ` to show or hide the sequencer. Its green master LED enab
 
 #### Assigning targets
 
-Drag a parameter label marked `::` onto one of the selected bank's 16 target slots. The left knob sets individual modulation Depth; the right knob sets Phase from 0 to 360 degrees (360 is equivalent to 0). Their indicators use the Right gradient top / colour bar colour, and the LED enables or disables that assignment. Switches and radio/choice targets respond to the visible step magnitude in Unipolar +, Unipolar - and Bipolar; at full target depth, values at or beyond ±50% turn binary switches on. The sequencer DEPTH shape is applied before this threshold. Each parameter or shared filter knob position can belong to only one slot across all banks. When dragging an assigned target into another bank, Keep leaves it in place; Move transfers its Depth, Phase and enabled state. `ANIMATE` displays the resulting control movement without replacing stored parameter values.
+Drag a parameter label marked `::`, either filter power LED or the main Power button onto one of the selected bank's 16 target slots. The main Power target is named Bypass; its sequenced response follows the visible Power LED (at or beyond ±50% enables processing), without reversing the internal host Bypass parameter. The left knob sets individual modulation Depth; the right knob sets Phase from 0 to 360 degrees (360 is equivalent to 0). Their indicators use the Right gradient top / colour bar colour, and the LED enables or disables that assignment. Switches and radio/choice targets respond to the visible step magnitude in Unipolar +, Unipolar - and Bipolar; at full target depth, values at or beyond ±50% turn binary switches on. The sequencer DEPTH shape is applied before this threshold. Each parameter or shared filter knob position can belong to only one slot across all banks. When dragging an assigned target into another bank, Keep leaves it in place; Move transfers its Depth, Phase and enabled state. `ANIMATE` displays the resulting control movement without replacing stored parameter values.
+
+#### Envelope follower (ENV)
+
+ENV uses the existing step-grid area, without enlarging the interface. The ENV radio changes the view only; its separate green LED enables processing. All three sequencers and Gate can continue running while ENV is displayed or the lower panel is closed. Select a sequencer bank to edit its own targets, and click ENV again to return to the step grid. The selected ENV/SEQ view, selected bank and expanded/collapsed panel are remembered independently by each plugin instance, including after closing and reopening the interface or restoring a saved DAW project. Sound presets do not change this view.
+
+- **INT / EXT:** Detect Dusk's main input or an optional mono/stereo sidechain input routed by the host. External audio is never mixed into Dusk's output. With no external bus enabled, ENV does not modulate its targets.
+- **SENS:** Detector gain, -24 to +24 dB.
+- **ATT / REL:** Envelope time constants, 1–500 ms and 1–2000 ms, respectively.
+- **HP / LP:** Detection-only high/low-pass filters; HP at 20 Hz and LP at 20 kHz bypass their respective filters.
+- **DEPTH:** Bipolar overall modulation strength. The 16 ENV TARGETS have independent bipolar Depth knobs, with 0% centre detents; negative depth moves continuous controls toward their lower endpoint, positive toward their upper endpoint as the envelope rises. Negative global and target depths together reverse twice.
+- The bordered ENV section contains Gate-sized controls and a taller read-only scrolling graph. The graph shows the detected level and resulting smoothed envelope in independent theme colours (Envelope detector input and Envelope follower / targets). No drawing is required.
+- Drag effect knob headers or power buttons to ENV TARGETS. ENV controls and its power/source buttons can be dragged to the selected sequencer's TARGETS. ENV cannot target itself, sequencer timing, or Gate, avoiding modulation feedback. One ENV slot per physical Dusk knob position; sequencer ownership is independent, with ENV applied after sequencer modulation. At adequate bipolar target/global depth (absolute combined depth ≥50%), power targets follow the 50% envelope threshold; negative depth inverts that response.
+- ENV modulation uses the current block's smoothed detector level and the existing effect ramps. ANIMATE displays effective values without overwriting stored settings. ENV settings, slots and depths are recalled in presets and DAW state; MIDI Learn remains per-instance. Older presets default ENV to off.
 
 #### Gate steps
 
@@ -448,7 +461,7 @@ User sequences are stored as `.duskseq` files in the portable Sequences folder.
 - Use Save to update the current preset or Save As to create a new `.duskpreset`. Dusk asks for explicit confirmation before either action overwrites an existing file.
 - Use the arrow buttons, keyboard Left/Right keys or mouse wheel over the preset name to step through presets.
 - Right-click a preset in the browser list for Copy, Paste and Delete. Delete asks for confirmation and moves the preset to the Windows Recycle Bin rather than permanently removing it.
-- MIX LOCK keeps the current MIX value when another preset is loaded. Main and browser MIX use the signed dry/wet scale (-100% dry, 0% balanced, 100% wet), without changing stored values. Hold Shift before dragging or scrolling a rotary or target-depth knob for finer adjustment. Bipolar knobs have a small zero-centre detent; unipolar knobs have no endpoint catch.
+- MIX LOCK keeps the current MIX value when another preset is loaded. Main and browser MIX use the signed dry/wet scale (-100% dry, 0% balanced, 100% wet), without changing stored values. Hold Shift before dragging or scrolling a rotary or target-depth knob for finer adjustment. Bipolar knobs have a small zero-centre detent; unipolar knobs have no endpoint catch. Non-linear rotary travel is smooth through the full range, retaining the original endpoints, midpoint, legal increments and host automation mapping.
 - The global Power LED bypasses or enables Dusk processing.
 - Middle-click a knob to restore its factory Init value. Left-button double-click restores the value saved in the current preset; double-clicks with other mouse buttons are ignored.
 - **MIDI Learn:** Click the MIDI socket, select an outlined control and move a MIDI CC controller. Right-click to clear an assignment. WAVEFORM selects generated shapes; USER selects saved sequences. Phase, Depth and Gate envelope controls can also be learned. Bank-specific actions belong to their respective banks; Gate actions are shared.
@@ -516,6 +529,7 @@ After building, load `dist/Dusk.vst3` in a Windows x64 VST3 host and check the f
 - [ ] Compare the response graph with low-level audio measurements; remember that nonlinear and time-dependent behaviour is not fully represented by the static curve.
 - [ ] Test all 17 distortion models in PRE, INTERNAL and POST placements, including the feedback requirements described above.
 - [ ] Save and recall User Models on both filters; verify unrelated filter settings remain unchanged.
+- [ ] Test ENV with INT, an empty external bus, mono/stereo external signals, simultaneous sequencer/Gate modulation, preset recall, target resets and graph appearance at every zoom.
 - [ ] Test all three 32-step sequencers and their 16 target slots, exclusive target moves, Phase, timing, polarity, ONCE retriggering, independent Gate routes and Gate Attack/Release.
 - [ ] Save and reload presets and sequences; verify MIX LOCK, control resets and portable storage.
 - [ ] Learn MIDI CCs, close the editor, and verify control operation. Save and reopen the DAW project and confirm mappings remain instance-specific.
