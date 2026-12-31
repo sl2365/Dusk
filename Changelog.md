@@ -1,5 +1,11 @@
 # Dusk Changelog
 
+## 1.34.4 — Template v0.1.91 hard steps and zero-time Gate — 31 December 2026
+
+- Bypass generic parameter ramps for active sequencer targets with nonzero target depth when SQ ATT and SQ REL are zero or Step/Env Step is selected. Keep ordinary ramps and intrinsic engine transitions intact.
+- Gate ATT/REL now span 0–100 ms (0.1 ms increments, default 2 ms). Zero gives a true instantaneous opening or closing edge; retain existing two-stage envelopes for nonzero times and route independence.
+- Use the exact Template v0.1.91 helpers, adapting canonical target aliases for Dusk. Preserve parameter IDs, preset schema, existing timing and interface geometry.
+
 ## 1.34.3 — Windows compilation fix — 31 December 2026
 
 - Prevent Windows min/max macro expansion in the new sequencer timing calculation and shared trigger helper (MSVC C2589). No DSP, UI, preset or parameter changes.

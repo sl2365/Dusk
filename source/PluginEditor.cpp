@@ -2495,8 +2495,8 @@ public:
             "Set how much of a step remains open in Short Gate mode");
         longGateSlider.setTooltip(
             "Set how much of a step remains open in Long Gate mode");
-        gateAttackSlider.setTooltip("Smooth the opening edge of each Gate pulse (ms time constant)");
-        gateReleaseSlider.setTooltip("Smooth the closing edge of each Gate pulse (ms time constant)");
+        gateAttackSlider.setTooltip("Smooth the opening edge of each Gate pulse; 0 ms opens instantly");
+        gateReleaseSlider.setTooltip("Smooth the closing edge of each Gate pulse; 0 ms closes instantly");
         gateModeButtons[0].setTooltip("Gate the input signal before the effect");
         gateModeButtons[1].setTooltip("Gate the effect signal only");
         gateModeButtons[2].setTooltip("Gate the complete output signal");
@@ -2696,7 +2696,7 @@ public:
         longGateSlider.setDoubleClickReturnValue(true, 0.90);
         for (auto* slider : { &gateAttackSlider, &gateReleaseSlider })
         {
-            configureKnob(*slider, 1.0, 100.0, 0.1);
+            configureKnob(*slider, 0.0, 100.0, 0.1);
             slider->setDoubleClickReturnValue(true, 2.0);
             slider->textFromValueFunction = [](double value)
             {
@@ -5250,7 +5250,7 @@ DuskAudioProcessorEditor::DuskAudioProcessorEditor(DuskAudioProcessor& p)
     logoMenuButton.onClick = [this] { showLogoZoomMenu(); };
     content.addAndMakeVisible(logoMenuButton);
 
-    versionLabel.setText("v1.34.3", juce::dontSendNotification);
+    versionLabel.setText("v1.34.4", juce::dontSendNotification);
     versionLabel.setJustificationType(juce::Justification::centred);
     versionLabel.setColour(juce::Label::textColourId, knobIndicatorColour);
     versionLabel.setFont(juce::Font(juce::FontOptions(8.5f,
@@ -6969,7 +6969,7 @@ DuskAudioProcessorEditor::DuskAudioProcessorEditor(DuskAudioProcessor& p)
     content.addAndMakeVisible(randomButton);
 
     information.setText(
-        "DUSK 1.34.3 | Theme and preset recall.",
+        "DUSK 1.34.4 | Theme and preset recall.",
         juce::dontSendNotification);
     information.setColour(juce::Label::textColourId,
                           juce::Colours::lightgrey);

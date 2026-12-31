@@ -1939,7 +1939,7 @@ DuskAudioProcessor::createParameterLayout()
     for (const auto* id : { "sequencerGateAttack", "sequencerGateRelease" })
         layout.push_back(std::make_unique<APF>(juce::ParameterID(id, 1),
             juce::String(id) == "sequencerGateAttack" ? "Gate Attack" : "Gate Release",
-            juce::NormalisableRange<float>(1.0f, 100.0f, 0.1f), 2.0f, gateTimeAttributes));
+            juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 2.0f, gateTimeAttributes));
 
     const auto addModalParameters = [&](int filterIndex)
     {
@@ -5008,6 +5008,7 @@ void DuskAudioProcessor::processBlock(
             if (priorFrames[static_cast<size_t>(bank)][choice].assigned && owners[choice].bank != bank)
                 priorFrames[static_cast<size_t>(bank)][choice] = {};
     std::array<ModulationFrame, bankCount> frames {};
+    std::array<bool, targets.size()+1> hardTargets {};
     for (int bank = 0; bank < bankCount; ++bank)
     {
         const auto& bankRaw = bankPointers(bank);
@@ -5170,6 +5171,7 @@ void DuskAudioProcessor::processBlock(
                 if (phase > 0.0f && phase < 1.0f)
                     value = dusk::sequencer::evaluate(steps, dusk::sequencer::phaseWithTargetOffset(sequencePhase, onceLength, direction, phase), firstStep, lastStep, direction, stepMode?0.0f:attack, stepMode?0.0f:release);
                 destination = { value, load(bankRaw.sequencerTargetDepth[slot]), true, bipolar, unipolarNegative };
+                hardTargets[static_cast<size_t>(canonicalTargetChoice(choice))] = hardStepModulation(destination, stepMode, attack, release);
             }
         // Display every bank at the final sample, like Gate, independently of
         // the block-rate modulation evaluation. Each bank retains its own clock.
@@ -5259,773 +5261,776 @@ void DuskAudioProcessor::processBlock(
     envWasActive=envActive;
     envLastExternal=external;
 
-    driveValue[0].setTargetValue(juce::jlimit(
+    const auto hard = [&hardTargets](int choice) noexcept
+    { return hardTargets[static_cast<size_t>(canonicalTargetChoice(choice))]; };
+
+    setModulatedTarget(driveValue[0], juce::jlimit(
         0.0f, 1.0f, sequenced(
             dusk::sequencer::filter1DriveTargetChoice,
-            raw.filter1Drive) * 0.01f));
-    driveValue[1].setTargetValue(juce::jlimit(
+            raw.filter1Drive) * 0.01f), hard(filter1DriveTargetChoice));
+    setModulatedTarget(driveValue[1], juce::jlimit(
         0.0f, 1.0f, sequenced(
             dusk::sequencer::filter2DriveTargetChoice,
-            raw.filter2Drive) * 0.01f));
+            raw.filter2Drive) * 0.01f), hard(filter2DriveTargetChoice));
     filterTypeValue[0].setTargetValue(juce::jlimit(
         0.0f, 8.0f, load(raw.filter1Type)));
     filterTypeValue[1].setTargetValue(juce::jlimit(
         0.0f, 8.0f, load(raw.filter2Type)));
-    cutoffValue[0].setTargetValue(juce::jlimit(
+    setModulatedTarget(cutoffValue[0], juce::jlimit(
         20.0f, 20000.0f, sequenced(
             dusk::sequencer::filter1CutoffTargetChoice,
-            raw.filter1Cutoff)));
-    resonanceValue[0].setTargetValue(juce::jlimit(
+            raw.filter1Cutoff)), hard(filter1CutoffTargetChoice));
+    setModulatedTarget(resonanceValue[0], juce::jlimit(
         0.0f, 1.0f, sequenced(
             dusk::sequencer::filter1ResonanceTargetChoice,
-            raw.filter1Resonance) * 0.01f));
-    cutoffValue[1].setTargetValue(juce::jlimit(
+            raw.filter1Resonance) * 0.01f), hard(filter1ResonanceTargetChoice));
+    setModulatedTarget(cutoffValue[1], juce::jlimit(
         20.0f, 20000.0f, sequenced(
             dusk::sequencer::filter2CutoffTargetChoice,
-            raw.filter2Cutoff)));
-    resonanceValue[1].setTargetValue(juce::jlimit(
+            raw.filter2Cutoff)), hard(filter2CutoffTargetChoice));
+    setModulatedTarget(resonanceValue[1], juce::jlimit(
         0.0f, 1.0f, sequenced(
             dusk::sequencer::filter2ResonanceTargetChoice,
-            raw.filter2Resonance) * 0.01f));
-    resonanceShapeValue[0].setTargetValue(juce::jlimit(
+            raw.filter2Resonance) * 0.01f), hard(filter2ResonanceTargetChoice));
+    setModulatedTarget(resonanceShapeValue[0], juce::jlimit(
         -1.0f, 1.0f, sequenced(
             dusk::sequencer::filter1ResonanceShapeTargetChoice,
-            raw.filter1ResonanceShape) * 0.01f));
-    resonanceShapeValue[1].setTargetValue(juce::jlimit(
+            raw.filter1ResonanceShape) * 0.01f), hard(filter1ResonanceShapeTargetChoice));
+    setModulatedTarget(resonanceShapeValue[1], juce::jlimit(
         -1.0f, 1.0f, sequenced(
             dusk::sequencer::filter2ResonanceShapeTargetChoice,
-            raw.filter2ResonanceShape) * 0.01f));
-    resonanceLimitValue[0].setTargetValue(juce::jlimit(
+            raw.filter2ResonanceShape) * 0.01f), hard(filter2ResonanceShapeTargetChoice));
+    setModulatedTarget(resonanceLimitValue[0], juce::jlimit(
         0.0f, 1.0f, sequenced(
             dusk::sequencer::filter1ResonanceLimitTargetChoice,
-            raw.filter1ResonanceLimit) * 0.01f));
-    resonanceLimitValue[1].setTargetValue(juce::jlimit(
+            raw.filter1ResonanceLimit) * 0.01f), hard(filter1ResonanceLimitTargetChoice));
+    setModulatedTarget(resonanceLimitValue[1], juce::jlimit(
         0.0f, 1.0f, sequenced(
             dusk::sequencer::filter2ResonanceLimitTargetChoice,
-            raw.filter2ResonanceLimit) * 0.01f));
-    bassLossValue[0].setTargetValue(juce::jlimit(
+            raw.filter2ResonanceLimit) * 0.01f), hard(filter2ResonanceLimitTargetChoice));
+    setModulatedTarget(bassLossValue[0], juce::jlimit(
         0.0f, 1.0f, sequenced(
             dusk::sequencer::filter1BassLossTargetChoice,
-            raw.filter1BassLoss) * 0.01f));
-    bassLossValue[1].setTargetValue(juce::jlimit(
+            raw.filter1BassLoss) * 0.01f), hard(filter1BassLossTargetChoice));
+    setModulatedTarget(bassLossValue[1], juce::jlimit(
         0.0f, 1.0f, sequenced(
             dusk::sequencer::filter2BassLossTargetChoice,
-            raw.filter2BassLoss) * 0.01f));
-    coreSaturationValue[0].setTargetValue(juce::jlimit(
+            raw.filter2BassLoss) * 0.01f), hard(filter2BassLossTargetChoice));
+    setModulatedTarget(coreSaturationValue[0], juce::jlimit(
         0.0f, 1.0f, sequenced(
             dusk::sequencer::filter1CoreSaturationTargetChoice,
-            raw.filter1CoreSaturation) * 0.01f));
-    coreSaturationValue[1].setTargetValue(juce::jlimit(
+            raw.filter1CoreSaturation) * 0.01f), hard(filter1CoreSaturationTargetChoice));
+    setModulatedTarget(coreSaturationValue[1], juce::jlimit(
         0.0f, 1.0f, sequenced(
             dusk::sequencer::filter2CoreSaturationTargetChoice,
-            raw.filter2CoreSaturation) * 0.01f));
-    saturationAsymmetryValue[0].setTargetValue(juce::jlimit(
+            raw.filter2CoreSaturation) * 0.01f), hard(filter2CoreSaturationTargetChoice));
+    setModulatedTarget(saturationAsymmetryValue[0], juce::jlimit(
         -1.0f, 1.0f, sequenced(
             dusk::sequencer::filter1SaturationAsymmetryTargetChoice,
-            raw.filter1SaturationAsymmetry) * 0.01f));
-    saturationAsymmetryValue[1].setTargetValue(juce::jlimit(
+            raw.filter1SaturationAsymmetry) * 0.01f), hard(filter1SaturationAsymmetryTargetChoice));
+    setModulatedTarget(saturationAsymmetryValue[1], juce::jlimit(
         -1.0f, 1.0f, sequenced(
             dusk::sequencer::filter2SaturationAsymmetryTargetChoice,
-            raw.filter2SaturationAsymmetry) * 0.01f));
-    poleSpreadValue[0].setTargetValue(juce::jlimit(
+            raw.filter2SaturationAsymmetry) * 0.01f), hard(filter2SaturationAsymmetryTargetChoice));
+    setModulatedTarget(poleSpreadValue[0], juce::jlimit(
         0.0f, 1.0f, sequenced(
             dusk::sequencer::filter1PoleSpreadTargetChoice,
-            raw.filter1PoleSpread) * 0.01f));
-    poleSpreadValue[1].setTargetValue(juce::jlimit(
+            raw.filter1PoleSpread) * 0.01f), hard(filter1PoleSpreadTargetChoice));
+    setModulatedTarget(poleSpreadValue[1], juce::jlimit(
         0.0f, 1.0f, sequenced(
             dusk::sequencer::filter2PoleSpreadTargetChoice,
-            raw.filter2PoleSpread) * 0.01f));
-    feedbackValue[0].setTargetValue(juce::jlimit(
+            raw.filter2PoleSpread) * 0.01f), hard(filter2PoleSpreadTargetChoice));
+    setModulatedTarget(feedbackValue[0], juce::jlimit(
         0.0f, 1.0f, sequenced(
             dusk::sequencer::filter1FeedbackTargetChoice,
-            raw.filter1Feedback) * 0.01f));
-    feedbackValue[1].setTargetValue(juce::jlimit(
+            raw.filter1Feedback) * 0.01f), hard(filter1FeedbackTargetChoice));
+    setModulatedTarget(feedbackValue[1], juce::jlimit(
         0.0f, 1.0f, sequenced(
             dusk::sequencer::filter2FeedbackTargetChoice,
-            raw.filter2Feedback) * 0.01f));
-    feedbackLimitValue[0].setTargetValue(juce::jlimit(
+            raw.filter2Feedback) * 0.01f), hard(filter2FeedbackTargetChoice));
+    setModulatedTarget(feedbackLimitValue[0], juce::jlimit(
         0.0f, 1.0f, sequenced(
             dusk::sequencer::filter1FeedbackLimitTargetChoice,
-            raw.filter1FeedbackLimit) * 0.01f));
-    feedbackLimitValue[1].setTargetValue(juce::jlimit(
+            raw.filter1FeedbackLimit) * 0.01f), hard(filter1FeedbackLimitTargetChoice));
+    setModulatedTarget(feedbackLimitValue[1], juce::jlimit(
         0.0f, 1.0f, sequenced(
             dusk::sequencer::filter2FeedbackLimitTargetChoice,
-            raw.filter2FeedbackLimit) * 0.01f));
-    ladderStageSaturationValue[0].setTargetValue(juce::jlimit(
+            raw.filter2FeedbackLimit) * 0.01f), hard(filter2FeedbackLimitTargetChoice));
+    setModulatedTarget(ladderStageSaturationValue[0], juce::jlimit(
         0.0f, 1.0f, sequenced(
             dusk::sequencer::filter1LadderStageSaturationTargetChoice,
-            raw.filter1LadderStageSaturation) * 0.01f));
-    ladderStageSaturationValue[1].setTargetValue(juce::jlimit(
+            raw.filter1LadderStageSaturation) * 0.01f), hard(filter1LadderStageSaturationTargetChoice));
+    setModulatedTarget(ladderStageSaturationValue[1], juce::jlimit(
         0.0f, 1.0f, sequenced(
             dusk::sequencer::filter2LadderStageSaturationTargetChoice,
-            raw.filter2LadderStageSaturation) * 0.01f));
-    ladderFeedbackSaturationValue[0].setTargetValue(juce::jlimit(
+            raw.filter2LadderStageSaturation) * 0.01f), hard(filter2LadderStageSaturationTargetChoice));
+    setModulatedTarget(ladderFeedbackSaturationValue[0], juce::jlimit(
         0.0f, 1.0f, sequenced(
             dusk::sequencer::filter1LadderFeedbackSaturationTargetChoice,
-            raw.filter1LadderFeedbackSaturation) * 0.01f));
-    ladderFeedbackSaturationValue[1].setTargetValue(juce::jlimit(
+            raw.filter1LadderFeedbackSaturation) * 0.01f), hard(filter1LadderFeedbackSaturationTargetChoice));
+    setModulatedTarget(ladderFeedbackSaturationValue[1], juce::jlimit(
         0.0f, 1.0f, sequenced(
             dusk::sequencer::filter2LadderFeedbackSaturationTargetChoice,
-            raw.filter2LadderFeedbackSaturation) * 0.01f));
-    ladderResonanceCompensationValue[0].setTargetValue(juce::jlimit(
+            raw.filter2LadderFeedbackSaturation) * 0.01f), hard(filter2LadderFeedbackSaturationTargetChoice));
+    setModulatedTarget(ladderResonanceCompensationValue[0], juce::jlimit(
         0.0f, 1.0f, sequenced(
             dusk::sequencer::filter1LadderResonanceCompensationTargetChoice,
-            raw.filter1LadderResonanceCompensation) * 0.01f));
-    ladderResonanceCompensationValue[1].setTargetValue(juce::jlimit(
+            raw.filter1LadderResonanceCompensation) * 0.01f), hard(filter1LadderResonanceCompensationTargetChoice));
+    setModulatedTarget(ladderResonanceCompensationValue[1], juce::jlimit(
         0.0f, 1.0f, sequenced(
             dusk::sequencer::filter2LadderResonanceCompensationTargetChoice,
-            raw.filter2LadderResonanceCompensation) * 0.01f));
-    otaCellDriveValue[0].setTargetValue(juce::jlimit(
+            raw.filter2LadderResonanceCompensation) * 0.01f), hard(filter2LadderResonanceCompensationTargetChoice));
+    setModulatedTarget(otaCellDriveValue[0], juce::jlimit(
         0.0f, 1.0f, sequenced(
             dusk::sequencer::filter1OtaCellDriveTargetChoice,
-            raw.filter1OtaCellDrive) * 0.01f));
-    otaCellDriveValue[1].setTargetValue(juce::jlimit(
+            raw.filter1OtaCellDrive) * 0.01f), hard(filter1OtaCellDriveTargetChoice));
+    setModulatedTarget(otaCellDriveValue[1], juce::jlimit(
         0.0f, 1.0f, sequenced(
             dusk::sequencer::filter2OtaCellDriveTargetChoice,
-            raw.filter2OtaCellDrive) * 0.01f));
-    otaFeedbackDampingValue[0].setTargetValue(juce::jlimit(
+            raw.filter2OtaCellDrive) * 0.01f), hard(filter2OtaCellDriveTargetChoice));
+    setModulatedTarget(otaFeedbackDampingValue[0], juce::jlimit(
         0.0f, 1.0f, sequenced(
             dusk::sequencer::filter1OtaFeedbackDampingTargetChoice,
-            raw.filter1OtaFeedbackDamping) * 0.01f));
-    otaFeedbackDampingValue[1].setTargetValue(juce::jlimit(
+            raw.filter1OtaFeedbackDamping) * 0.01f), hard(filter1OtaFeedbackDampingTargetChoice));
+    setModulatedTarget(otaFeedbackDampingValue[1], juce::jlimit(
         0.0f, 1.0f, sequenced(
             dusk::sequencer::filter2OtaFeedbackDampingTargetChoice,
-            raw.filter2OtaFeedbackDamping) * 0.01f));
-    otaResonanceCompensationValue[0].setTargetValue(juce::jlimit(
+            raw.filter2OtaFeedbackDamping) * 0.01f), hard(filter2OtaFeedbackDampingTargetChoice));
+    setModulatedTarget(otaResonanceCompensationValue[0], juce::jlimit(
         0.0f, 1.0f, sequenced(
             dusk::sequencer::filter1OtaResonanceCompensationTargetChoice,
-            raw.filter1OtaResonanceCompensation) * 0.01f));
-    otaResonanceCompensationValue[1].setTargetValue(juce::jlimit(
+            raw.filter1OtaResonanceCompensation) * 0.01f), hard(filter1OtaResonanceCompensationTargetChoice));
+    setModulatedTarget(otaResonanceCompensationValue[1], juce::jlimit(
         0.0f, 1.0f, sequenced(
             dusk::sequencer::filter2OtaResonanceCompensationTargetChoice,
-            raw.filter2OtaResonanceCompensation) * 0.01f));
-    combFrequencyValue[0].setTargetValue(juce::jlimit(
+            raw.filter2OtaResonanceCompensation) * 0.01f), hard(filter2OtaResonanceCompensationTargetChoice));
+    setModulatedTarget(combFrequencyValue[0], juce::jlimit(
         20.0f, 8000.0f, sequenced(
             dusk::sequencer::filter1CombFrequencyTargetChoice,
-            raw.filter1CombFrequency)));
-    combFrequencyValue[1].setTargetValue(juce::jlimit(
+            raw.filter1CombFrequency)), hard(filter1CombFrequencyTargetChoice));
+    setModulatedTarget(combFrequencyValue[1], juce::jlimit(
         20.0f, 8000.0f, sequenced(
             dusk::sequencer::filter2CombFrequencyTargetChoice,
-            raw.filter2CombFrequency)));
-    combFeedbackValue[0].setTargetValue(juce::jlimit(
+            raw.filter2CombFrequency)), hard(filter2CombFrequencyTargetChoice));
+    setModulatedTarget(combFeedbackValue[0], juce::jlimit(
         0.0f, 1.0f, sequenced(
             dusk::sequencer::filter1CombFeedbackTargetChoice,
-            raw.filter1CombFeedback) * 0.01f));
-    combFeedbackValue[1].setTargetValue(juce::jlimit(
+            raw.filter1CombFeedback) * 0.01f), hard(filter1CombFeedbackTargetChoice));
+    setModulatedTarget(combFeedbackValue[1], juce::jlimit(
         0.0f, 1.0f, sequenced(
             dusk::sequencer::filter2CombFeedbackTargetChoice,
-            raw.filter2CombFeedback) * 0.01f));
-    combDampingValue[0].setTargetValue(juce::jlimit(
+            raw.filter2CombFeedback) * 0.01f), hard(filter2CombFeedbackTargetChoice));
+    setModulatedTarget(combDampingValue[0], juce::jlimit(
         0.0f, 1.0f, sequenced(
             dusk::sequencer::filter1CombDampingTargetChoice,
-            raw.filter1CombDamping) * 0.01f));
-    combDampingValue[1].setTargetValue(juce::jlimit(
+            raw.filter1CombDamping) * 0.01f), hard(filter1CombDampingTargetChoice));
+    setModulatedTarget(combDampingValue[1], juce::jlimit(
         0.0f, 1.0f, sequenced(
             dusk::sequencer::filter2CombDampingTargetChoice,
-            raw.filter2CombDamping) * 0.01f));
-    combFineTuneValue[0].setTargetValue(juce::jlimit(
+            raw.filter2CombDamping) * 0.01f), hard(filter2CombDampingTargetChoice));
+    setModulatedTarget(combFineTuneValue[0], juce::jlimit(
         -100.0f, 100.0f, sequenced(
             dusk::sequencer::filter1CombFineTuneTargetChoice,
-            raw.filter1CombFineTune)));
-    combFineTuneValue[1].setTargetValue(juce::jlimit(
+            raw.filter1CombFineTune)), hard(filter1CombFineTuneTargetChoice));
+    setModulatedTarget(combFineTuneValue[1], juce::jlimit(
         -100.0f, 100.0f, sequenced(
             dusk::sequencer::filter2CombFineTuneTargetChoice,
-            raw.filter2CombFineTune)));
-    combPolarityValue[0].setTargetValue(juce::jlimit(
+            raw.filter2CombFineTune)), hard(filter2CombFineTuneTargetChoice));
+    setModulatedTarget(combPolarityValue[0], juce::jlimit(
         -1.0f, 1.0f, sequenced(
             dusk::sequencer::filter1CombPolarityTargetChoice,
-            raw.filter1CombPolarity) * 0.01f));
-    combPolarityValue[1].setTargetValue(juce::jlimit(
+            raw.filter1CombPolarity) * 0.01f), hard(filter1CombPolarityTargetChoice));
+    setModulatedTarget(combPolarityValue[1], juce::jlimit(
         -1.0f, 1.0f, sequenced(
             dusk::sequencer::filter2CombPolarityTargetChoice,
-            raw.filter2CombPolarity) * 0.01f));
-    combStereoSpreadValue[0].setTargetValue(juce::jlimit(
+            raw.filter2CombPolarity) * 0.01f), hard(filter2CombPolarityTargetChoice));
+    setModulatedTarget(combStereoSpreadValue[0], juce::jlimit(
         -100.0f, 100.0f, sequenced(
             dusk::sequencer::filter1CombStereoSpreadTargetChoice,
-            raw.filter1CombStereoSpread)));
-    combStereoSpreadValue[1].setTargetValue(juce::jlimit(
+            raw.filter1CombStereoSpread)), hard(filter1CombStereoSpreadTargetChoice));
+    setModulatedTarget(combStereoSpreadValue[1], juce::jlimit(
         -100.0f, 100.0f, sequenced(
             dusk::sequencer::filter2CombStereoSpreadTargetChoice,
-            raw.filter2CombStereoSpread)));
-    combDispersionValue[0].setTargetValue(juce::jlimit(
+            raw.filter2CombStereoSpread)), hard(filter2CombStereoSpreadTargetChoice));
+    setModulatedTarget(combDispersionValue[0], juce::jlimit(
         0.0f, 1.0f, sequenced(
             dusk::sequencer::filter1CombDispersionTargetChoice,
-            raw.filter1CombDispersion) * 0.01f));
-    combDispersionValue[1].setTargetValue(juce::jlimit(
+            raw.filter1CombDispersion) * 0.01f), hard(filter1CombDispersionTargetChoice));
+    setModulatedTarget(combDispersionValue[1], juce::jlimit(
         0.0f, 1.0f, sequenced(
             dusk::sequencer::filter2CombDispersionTargetChoice,
-            raw.filter2CombDispersion) * 0.01f));
-    combLoopSaturationValue[0].setTargetValue(juce::jlimit(
+            raw.filter2CombDispersion) * 0.01f), hard(filter2CombDispersionTargetChoice));
+    setModulatedTarget(combLoopSaturationValue[0], juce::jlimit(
         0.0f, 1.0f, sequenced(
             dusk::sequencer::filter1CombLoopSaturationTargetChoice,
-            raw.filter1CombLoopSaturation) * 0.01f));
-    combLoopSaturationValue[1].setTargetValue(juce::jlimit(
+            raw.filter1CombLoopSaturation) * 0.01f), hard(filter1CombLoopSaturationTargetChoice));
+    setModulatedTarget(combLoopSaturationValue[1], juce::jlimit(
         0.0f, 1.0f, sequenced(
             dusk::sequencer::filter2CombLoopSaturationTargetChoice,
-            raw.filter2CombLoopSaturation) * 0.01f));
-    combFeedbackLimitValue[0].setTargetValue(juce::jlimit(
+            raw.filter2CombLoopSaturation) * 0.01f), hard(filter2CombLoopSaturationTargetChoice));
+    setModulatedTarget(combFeedbackLimitValue[0], juce::jlimit(
         0.0f, 1.0f, sequenced(
             dusk::sequencer::filter1CombFeedbackLimitTargetChoice,
-            raw.filter1CombFeedbackLimit) * 0.01f));
-    combFeedbackLimitValue[1].setTargetValue(juce::jlimit(
+            raw.filter1CombFeedbackLimit) * 0.01f), hard(filter1CombFeedbackLimitTargetChoice));
+    setModulatedTarget(combFeedbackLimitValue[1], juce::jlimit(
         0.0f, 1.0f, sequenced(
             dusk::sequencer::filter2CombFeedbackLimitTargetChoice,
-            raw.filter2CombFeedbackLimit) * 0.01f));
-    formantVowelValue[0].setTargetValue(juce::jlimit(
+            raw.filter2CombFeedbackLimit) * 0.01f), hard(filter2CombFeedbackLimitTargetChoice));
+    setModulatedTarget(formantVowelValue[0], juce::jlimit(
         0.0f, 100.0f, sequenced(
             dusk::sequencer::filter1FormantVowelTargetChoice,
-            raw.filter1FormantVowel)));
-    formantVowelValue[1].setTargetValue(juce::jlimit(
+            raw.filter1FormantVowel)), hard(filter1FormantVowelTargetChoice));
+    setModulatedTarget(formantVowelValue[1], juce::jlimit(
         0.0f, 100.0f, sequenced(
             dusk::sequencer::filter2FormantVowelTargetChoice,
-            raw.filter2FormantVowel)));
-    formantShiftValue[0].setTargetValue(juce::jlimit(
+            raw.filter2FormantVowel)), hard(filter2FormantVowelTargetChoice));
+    setModulatedTarget(formantShiftValue[0], juce::jlimit(
         -24.0f, 24.0f, sequenced(
             dusk::sequencer::filter1FormantShiftTargetChoice,
-            raw.filter1FormantShift)));
-    formantShiftValue[1].setTargetValue(juce::jlimit(
+            raw.filter1FormantShift)), hard(filter1FormantShiftTargetChoice));
+    setModulatedTarget(formantShiftValue[1], juce::jlimit(
         -24.0f, 24.0f, sequenced(
             dusk::sequencer::filter2FormantShiftTargetChoice,
-            raw.filter2FormantShift)));
-    formantFocusValue[0].setTargetValue(juce::jlimit(
+            raw.filter2FormantShift)), hard(filter2FormantShiftTargetChoice));
+    setModulatedTarget(formantFocusValue[0], juce::jlimit(
         0.0f, 100.0f, sequenced(
             dusk::sequencer::filter1FormantFocusTargetChoice,
-            raw.filter1FormantFocus)));
-    formantFocusValue[1].setTargetValue(juce::jlimit(
+            raw.filter1FormantFocus)), hard(filter1FormantFocusTargetChoice));
+    setModulatedTarget(formantFocusValue[1], juce::jlimit(
         0.0f, 100.0f, sequenced(
             dusk::sequencer::filter2FormantFocusTargetChoice,
-            raw.filter2FormantFocus)));
-    formantOneLevelValue[0].setTargetValue(juce::jlimit(
+            raw.filter2FormantFocus)), hard(filter2FormantFocusTargetChoice));
+    setModulatedTarget(formantOneLevelValue[0], juce::jlimit(
         0.0f, 200.0f, sequenced(
             dusk::sequencer::filter1FormantOneLevelTargetChoice,
-            raw.filter1FormantOneLevel)));
-    formantOneLevelValue[1].setTargetValue(juce::jlimit(
+            raw.filter1FormantOneLevel)), hard(filter1FormantOneLevelTargetChoice));
+    setModulatedTarget(formantOneLevelValue[1], juce::jlimit(
         0.0f, 200.0f, sequenced(
             dusk::sequencer::filter2FormantOneLevelTargetChoice,
-            raw.filter2FormantOneLevel)));
-    formantTwoLevelValue[0].setTargetValue(juce::jlimit(
+            raw.filter2FormantOneLevel)), hard(filter2FormantOneLevelTargetChoice));
+    setModulatedTarget(formantTwoLevelValue[0], juce::jlimit(
         0.0f, 200.0f, sequenced(
             dusk::sequencer::filter1FormantTwoLevelTargetChoice,
-            raw.filter1FormantTwoLevel)));
-    formantTwoLevelValue[1].setTargetValue(juce::jlimit(
+            raw.filter1FormantTwoLevel)), hard(filter1FormantTwoLevelTargetChoice));
+    setModulatedTarget(formantTwoLevelValue[1], juce::jlimit(
         0.0f, 200.0f, sequenced(
             dusk::sequencer::filter2FormantTwoLevelTargetChoice,
-            raw.filter2FormantTwoLevel)));
-    formantThreeLevelValue[0].setTargetValue(juce::jlimit(
+            raw.filter2FormantTwoLevel)), hard(filter2FormantTwoLevelTargetChoice));
+    setModulatedTarget(formantThreeLevelValue[0], juce::jlimit(
         0.0f, 200.0f, sequenced(
             dusk::sequencer::filter1FormantThreeLevelTargetChoice,
-            raw.filter1FormantThreeLevel)));
-    formantThreeLevelValue[1].setTargetValue(juce::jlimit(
+            raw.filter1FormantThreeLevel)), hard(filter1FormantThreeLevelTargetChoice));
+    setModulatedTarget(formantThreeLevelValue[1], juce::jlimit(
         0.0f, 200.0f, sequenced(
             dusk::sequencer::filter2FormantThreeLevelTargetChoice,
-            raw.filter2FormantThreeLevel)));
-    formantBandwidthValue[0].setTargetValue(juce::jlimit(
+            raw.filter2FormantThreeLevel)), hard(filter2FormantThreeLevelTargetChoice));
+    setModulatedTarget(formantBandwidthValue[0], juce::jlimit(
         50.0f, 200.0f, sequenced(
             dusk::sequencer::filter1FormantBandwidthTargetChoice,
-            raw.filter1FormantBandwidth)));
-    formantBandwidthValue[1].setTargetValue(juce::jlimit(
+            raw.filter1FormantBandwidth)), hard(filter1FormantBandwidthTargetChoice));
+    setModulatedTarget(formantBandwidthValue[1], juce::jlimit(
         50.0f, 200.0f, sequenced(
             dusk::sequencer::filter2FormantBandwidthTargetChoice,
-            raw.filter2FormantBandwidth)));
-    formantSpreadValue[0].setTargetValue(juce::jlimit(
+            raw.filter2FormantBandwidth)), hard(filter2FormantBandwidthTargetChoice));
+    setModulatedTarget(formantSpreadValue[0], juce::jlimit(
         -100.0f, 100.0f, sequenced(
             dusk::sequencer::filter1FormantSpreadTargetChoice,
-            raw.filter1FormantSpread)));
-    formantSpreadValue[1].setTargetValue(juce::jlimit(
+            raw.filter1FormantSpread)), hard(filter1FormantSpreadTargetChoice));
+    setModulatedTarget(formantSpreadValue[1], juce::jlimit(
         -100.0f, 100.0f, sequenced(
             dusk::sequencer::filter2FormantSpreadTargetChoice,
-            raw.filter2FormantSpread)));
-    formantTiltValue[0].setTargetValue(juce::jlimit(
+            raw.filter2FormantSpread)), hard(filter2FormantSpreadTargetChoice));
+    setModulatedTarget(formantTiltValue[0], juce::jlimit(
         -100.0f, 100.0f, sequenced(
             dusk::sequencer::filter1FormantTiltTargetChoice,
-            raw.filter1FormantTilt)));
-    formantTiltValue[1].setTargetValue(juce::jlimit(
+            raw.filter1FormantTilt)), hard(filter1FormantTiltTargetChoice));
+    setModulatedTarget(formantTiltValue[1], juce::jlimit(
         -100.0f, 100.0f, sequenced(
             dusk::sequencer::filter2FormantTiltTargetChoice,
-            raw.filter2FormantTilt)));
-    phaserFrequencyValue[0].setTargetValue(juce::jlimit(
+            raw.filter2FormantTilt)), hard(filter2FormantTiltTargetChoice));
+    setModulatedTarget(phaserFrequencyValue[0], juce::jlimit(
         20.0f, 20000.0f, sequenced(
             dusk::sequencer::filter1PhaserFrequencyTargetChoice,
-            raw.filter1PhaserFrequency)));
-    phaserFrequencyValue[1].setTargetValue(juce::jlimit(
+            raw.filter1PhaserFrequency)), hard(filter1PhaserFrequencyTargetChoice));
+    setModulatedTarget(phaserFrequencyValue[1], juce::jlimit(
         20.0f, 20000.0f, sequenced(
             dusk::sequencer::filter2PhaserFrequencyTargetChoice,
-            raw.filter2PhaserFrequency)));
-    phaserFeedbackValue[0].setTargetValue(juce::jlimit(
+            raw.filter2PhaserFrequency)), hard(filter2PhaserFrequencyTargetChoice));
+    setModulatedTarget(phaserFeedbackValue[0], juce::jlimit(
         -95.0f, 95.0f, sequenced(
             dusk::sequencer::filter1PhaserFeedbackTargetChoice,
-            raw.filter1PhaserFeedback)));
-    phaserFeedbackValue[1].setTargetValue(juce::jlimit(
+            raw.filter1PhaserFeedback)), hard(filter1PhaserFeedbackTargetChoice));
+    setModulatedTarget(phaserFeedbackValue[1], juce::jlimit(
         -95.0f, 95.0f, sequenced(
             dusk::sequencer::filter2PhaserFeedbackTargetChoice,
-            raw.filter2PhaserFeedback)));
-    phaserDepthValue[0].setTargetValue(juce::jlimit(
+            raw.filter2PhaserFeedback)), hard(filter2PhaserFeedbackTargetChoice));
+    setModulatedTarget(phaserDepthValue[0], juce::jlimit(
         0.0f, 100.0f, sequenced(
             dusk::sequencer::filter1PhaserDepthTargetChoice,
-            raw.filter1PhaserDepth)));
-    phaserDepthValue[1].setTargetValue(juce::jlimit(
+            raw.filter1PhaserDepth)), hard(filter1PhaserDepthTargetChoice));
+    setModulatedTarget(phaserDepthValue[1], juce::jlimit(
         0.0f, 100.0f, sequenced(
             dusk::sequencer::filter2PhaserDepthTargetChoice,
-            raw.filter2PhaserDepth)));
-    phaserStagesValue[0].setTargetValue(juce::jlimit(
+            raw.filter2PhaserDepth)), hard(filter2PhaserDepthTargetChoice));
+    setModulatedTarget(phaserStagesValue[0], juce::jlimit(
         2.0f, 12.0f, sequenced(
             dusk::sequencer::filter1PhaserStagesTargetChoice,
-            raw.filter1PhaserStages)));
-    phaserStagesValue[1].setTargetValue(juce::jlimit(
+            raw.filter1PhaserStages)), hard(filter1PhaserStagesTargetChoice));
+    setModulatedTarget(phaserStagesValue[1], juce::jlimit(
         2.0f, 12.0f, sequenced(
             dusk::sequencer::filter2PhaserStagesTargetChoice,
-            raw.filter2PhaserStages)));
-    phaserSpreadValue[0].setTargetValue(juce::jlimit(
+            raw.filter2PhaserStages)), hard(filter2PhaserStagesTargetChoice));
+    setModulatedTarget(phaserSpreadValue[0], juce::jlimit(
         0.0f, 100.0f, sequenced(
             dusk::sequencer::filter1PhaserSpreadTargetChoice,
-            raw.filter1PhaserSpread)));
-    phaserSpreadValue[1].setTargetValue(juce::jlimit(
+            raw.filter1PhaserSpread)), hard(filter1PhaserSpreadTargetChoice));
+    setModulatedTarget(phaserSpreadValue[1], juce::jlimit(
         0.0f, 100.0f, sequenced(
             dusk::sequencer::filter2PhaserSpreadTargetChoice,
-            raw.filter2PhaserSpread)));
-    phaserSkewValue[0].setTargetValue(juce::jlimit(
+            raw.filter2PhaserSpread)), hard(filter2PhaserSpreadTargetChoice));
+    setModulatedTarget(phaserSkewValue[0], juce::jlimit(
         -100.0f, 100.0f, sequenced(
             dusk::sequencer::filter1PhaserSkewTargetChoice,
-            raw.filter1PhaserSkew)));
-    phaserSkewValue[1].setTargetValue(juce::jlimit(
+            raw.filter1PhaserSkew)), hard(filter1PhaserSkewTargetChoice));
+    setModulatedTarget(phaserSkewValue[1], juce::jlimit(
         -100.0f, 100.0f, sequenced(
             dusk::sequencer::filter2PhaserSkewTargetChoice,
-            raw.filter2PhaserSkew)));
-    phaserDampingValue[0].setTargetValue(juce::jlimit(
+            raw.filter2PhaserSkew)), hard(filter2PhaserSkewTargetChoice));
+    setModulatedTarget(phaserDampingValue[0], juce::jlimit(
         0.0f, 100.0f, sequenced(
             dusk::sequencer::filter1PhaserDampingTargetChoice,
-            raw.filter1PhaserDamping)));
-    phaserDampingValue[1].setTargetValue(juce::jlimit(
+            raw.filter1PhaserDamping)), hard(filter1PhaserDampingTargetChoice));
+    setModulatedTarget(phaserDampingValue[1], juce::jlimit(
         0.0f, 100.0f, sequenced(
             dusk::sequencer::filter2PhaserDampingTargetChoice,
-            raw.filter2PhaserDamping)));
-    phaserStageSaturationValue[0].setTargetValue(juce::jlimit(
+            raw.filter2PhaserDamping)), hard(filter2PhaserDampingTargetChoice));
+    setModulatedTarget(phaserStageSaturationValue[0], juce::jlimit(
         0.0f, 100.0f, sequenced(
             dusk::sequencer::filter1PhaserStageSaturationTargetChoice,
-            raw.filter1PhaserStageSaturation)));
-    phaserStageSaturationValue[1].setTargetValue(juce::jlimit(
+            raw.filter1PhaserStageSaturation)), hard(filter1PhaserStageSaturationTargetChoice));
+    setModulatedTarget(phaserStageSaturationValue[1], juce::jlimit(
         0.0f, 100.0f, sequenced(
             dusk::sequencer::filter2PhaserStageSaturationTargetChoice,
-            raw.filter2PhaserStageSaturation)));
-    phaserStereoValue[0].setTargetValue(juce::jlimit(
+            raw.filter2PhaserStageSaturation)), hard(filter2PhaserStageSaturationTargetChoice));
+    setModulatedTarget(phaserStereoValue[0], juce::jlimit(
         -100.0f, 100.0f, sequenced(
             dusk::sequencer::filter1PhaserStereoTargetChoice,
-            raw.filter1PhaserStereo)));
-    phaserStereoValue[1].setTargetValue(juce::jlimit(
+            raw.filter1PhaserStereo)), hard(filter1PhaserStereoTargetChoice));
+    setModulatedTarget(phaserStereoValue[1], juce::jlimit(
         -100.0f, 100.0f, sequenced(
             dusk::sequencer::filter2PhaserStereoTargetChoice,
-            raw.filter2PhaserStereo)));
-    modalFrequencyValue[0].setTargetValue(juce::jlimit(
+            raw.filter2PhaserStereo)), hard(filter2PhaserStereoTargetChoice));
+    setModulatedTarget(modalFrequencyValue[0], juce::jlimit(
         20.0f, 4000.0f, sequenced(
             dusk::sequencer::filter1ModalFrequencyTargetChoice,
-            raw.filter1ModalFrequency)));
-    modalFrequencyValue[1].setTargetValue(juce::jlimit(
+            raw.filter1ModalFrequency)), hard(filter1ModalFrequencyTargetChoice));
+    setModulatedTarget(modalFrequencyValue[1], juce::jlimit(
         20.0f, 4000.0f, sequenced(
             dusk::sequencer::filter2ModalFrequencyTargetChoice,
-            raw.filter2ModalFrequency)));
-    modalDecayValue[0].setTargetValue(juce::jlimit(
+            raw.filter2ModalFrequency)), hard(filter2ModalFrequencyTargetChoice));
+    setModulatedTarget(modalDecayValue[0], juce::jlimit(
         20.0f, 5000.0f, sequenced(
             dusk::sequencer::filter1ModalDecayTargetChoice,
-            raw.filter1ModalDecay)));
-    modalDecayValue[1].setTargetValue(juce::jlimit(
+            raw.filter1ModalDecay)), hard(filter1ModalDecayTargetChoice));
+    setModulatedTarget(modalDecayValue[1], juce::jlimit(
         20.0f, 5000.0f, sequenced(
             dusk::sequencer::filter2ModalDecayTargetChoice,
-            raw.filter2ModalDecay)));
-    modalBodyValue[0].setTargetValue(juce::jlimit(
+            raw.filter2ModalDecay)), hard(filter2ModalDecayTargetChoice));
+    setModulatedTarget(modalBodyValue[0], juce::jlimit(
         0.0f, 100.0f, sequenced(
             dusk::sequencer::filter1ModalBodyTargetChoice,
-            raw.filter1ModalBody)));
-    modalBodyValue[1].setTargetValue(juce::jlimit(
+            raw.filter1ModalBody)), hard(filter1ModalBodyTargetChoice));
+    setModulatedTarget(modalBodyValue[1], juce::jlimit(
         0.0f, 100.0f, sequenced(
             dusk::sequencer::filter2ModalBodyTargetChoice,
-            raw.filter2ModalBody)));
-    modalModesValue[0].setTargetValue(juce::jlimit(
+            raw.filter2ModalBody)), hard(filter2ModalBodyTargetChoice));
+    setModulatedTarget(modalModesValue[0], juce::jlimit(
         1.0f, 8.0f, sequenced(
             dusk::sequencer::filter1ModalModesTargetChoice,
-            raw.filter1ModalModes)));
-    modalModesValue[1].setTargetValue(juce::jlimit(
+            raw.filter1ModalModes)), hard(filter1ModalModesTargetChoice));
+    setModulatedTarget(modalModesValue[1], juce::jlimit(
         1.0f, 8.0f, sequenced(
             dusk::sequencer::filter2ModalModesTargetChoice,
-            raw.filter2ModalModes)));
-    modalRatioValue[0].setTargetValue(juce::jlimit(
+            raw.filter2ModalModes)), hard(filter2ModalModesTargetChoice));
+    setModulatedTarget(modalRatioValue[0], juce::jlimit(
         0.0f, 100.0f, sequenced(
             dusk::sequencer::filter1ModalRatioTargetChoice,
-            raw.filter1ModalRatio)));
-    modalRatioValue[1].setTargetValue(juce::jlimit(
+            raw.filter1ModalRatio)), hard(filter1ModalRatioTargetChoice));
+    setModulatedTarget(modalRatioValue[1], juce::jlimit(
         0.0f, 100.0f, sequenced(
             dusk::sequencer::filter2ModalRatioTargetChoice,
-            raw.filter2ModalRatio)));
-    modalInharmonicityValue[0].setTargetValue(juce::jlimit(
+            raw.filter2ModalRatio)), hard(filter2ModalRatioTargetChoice));
+    setModulatedTarget(modalInharmonicityValue[0], juce::jlimit(
         -100.0f, 100.0f, sequenced(
             dusk::sequencer::filter1ModalInharmonicityTargetChoice,
-            raw.filter1ModalInharmonicity)));
-    modalInharmonicityValue[1].setTargetValue(juce::jlimit(
+            raw.filter1ModalInharmonicity)), hard(filter1ModalInharmonicityTargetChoice));
+    setModulatedTarget(modalInharmonicityValue[1], juce::jlimit(
         -100.0f, 100.0f, sequenced(
             dusk::sequencer::filter2ModalInharmonicityTargetChoice,
-            raw.filter2ModalInharmonicity)));
-    modalDecayTiltValue[0].setTargetValue(juce::jlimit(
+            raw.filter2ModalInharmonicity)), hard(filter2ModalInharmonicityTargetChoice));
+    setModulatedTarget(modalDecayTiltValue[0], juce::jlimit(
         -100.0f, 100.0f, sequenced(
             dusk::sequencer::filter1ModalDecayTiltTargetChoice,
-            raw.filter1ModalDecayTilt)));
-    modalDecayTiltValue[1].setTargetValue(juce::jlimit(
+            raw.filter1ModalDecayTilt)), hard(filter1ModalDecayTiltTargetChoice));
+    setModulatedTarget(modalDecayTiltValue[1], juce::jlimit(
         -100.0f, 100.0f, sequenced(
             dusk::sequencer::filter2ModalDecayTiltTargetChoice,
-            raw.filter2ModalDecayTilt)));
-    modalDampingValue[0].setTargetValue(juce::jlimit(
+            raw.filter2ModalDecayTilt)), hard(filter2ModalDecayTiltTargetChoice));
+    setModulatedTarget(modalDampingValue[0], juce::jlimit(
         0.0f, 100.0f, sequenced(
             dusk::sequencer::filter1ModalDampingTargetChoice,
-            raw.filter1ModalDamping)));
-    modalDampingValue[1].setTargetValue(juce::jlimit(
+            raw.filter1ModalDamping)), hard(filter1ModalDampingTargetChoice));
+    setModulatedTarget(modalDampingValue[1], juce::jlimit(
         0.0f, 100.0f, sequenced(
             dusk::sequencer::filter2ModalDampingTargetChoice,
-            raw.filter2ModalDamping)));
-    modalExcitationValue[0].setTargetValue(juce::jlimit(
+            raw.filter2ModalDamping)), hard(filter2ModalDampingTargetChoice));
+    setModulatedTarget(modalExcitationValue[0], juce::jlimit(
         -100.0f, 100.0f, sequenced(
             dusk::sequencer::filter1ModalExcitationTargetChoice,
-            raw.filter1ModalExcitation)));
-    modalExcitationValue[1].setTargetValue(juce::jlimit(
+            raw.filter1ModalExcitation)), hard(filter1ModalExcitationTargetChoice));
+    setModulatedTarget(modalExcitationValue[1], juce::jlimit(
         -100.0f, 100.0f, sequenced(
             dusk::sequencer::filter2ModalExcitationTargetChoice,
-            raw.filter2ModalExcitation)));
-    sallenKeyQCurveValue[0].setTargetValue(juce::jlimit(
+            raw.filter2ModalExcitation)), hard(filter2ModalExcitationTargetChoice));
+    setModulatedTarget(sallenKeyQCurveValue[0], juce::jlimit(
         -100.0f, 100.0f, sequenced(
             dusk::sequencer::filter1SallenKeyQCurveTargetChoice,
-            raw.filter1SallenKeyQCurve)));
-    sallenKeyQCurveValue[1].setTargetValue(juce::jlimit(
+            raw.filter1SallenKeyQCurve)), hard(filter1SallenKeyQCurveTargetChoice));
+    setModulatedTarget(sallenKeyQCurveValue[1], juce::jlimit(
         -100.0f, 100.0f, sequenced(
             dusk::sequencer::filter2SallenKeyQCurveTargetChoice,
-            raw.filter2SallenKeyQCurve)));
-    sallenKeyCellGainValue[0].setTargetValue(juce::jlimit(
+            raw.filter2SallenKeyQCurve)), hard(filter2SallenKeyQCurveTargetChoice));
+    setModulatedTarget(sallenKeyCellGainValue[0], juce::jlimit(
         0.0f, 100.0f, sequenced(
             dusk::sequencer::filter1SallenKeyCellGainTargetChoice,
-            raw.filter1SallenKeyCellGain)));
-    sallenKeyCellGainValue[1].setTargetValue(juce::jlimit(
+            raw.filter1SallenKeyCellGain)), hard(filter1SallenKeyCellGainTargetChoice));
+    setModulatedTarget(sallenKeyCellGainValue[1], juce::jlimit(
         0.0f, 100.0f, sequenced(
             dusk::sequencer::filter2SallenKeyCellGainTargetChoice,
-            raw.filter2SallenKeyCellGain)));
-    sallenKeyStageCouplingValue[0].setTargetValue(juce::jlimit(
+            raw.filter2SallenKeyCellGain)), hard(filter2SallenKeyCellGainTargetChoice));
+    setModulatedTarget(sallenKeyStageCouplingValue[0], juce::jlimit(
         0.0f, 100.0f, sequenced(
             dusk::sequencer::filter1SallenKeyStageCouplingTargetChoice,
-            raw.filter1SallenKeyStageCoupling)));
-    sallenKeyStageCouplingValue[1].setTargetValue(juce::jlimit(
+            raw.filter1SallenKeyStageCoupling)), hard(filter1SallenKeyStageCouplingTargetChoice));
+    setModulatedTarget(sallenKeyStageCouplingValue[1], juce::jlimit(
         0.0f, 100.0f, sequenced(
             dusk::sequencer::filter2SallenKeyStageCouplingTargetChoice,
-            raw.filter2SallenKeyStageCoupling)));
-    sallenKeyComponentVariationValue[0].setTargetValue(juce::jlimit(
+            raw.filter2SallenKeyStageCoupling)), hard(filter2SallenKeyStageCouplingTargetChoice));
+    setModulatedTarget(sallenKeyComponentVariationValue[0], juce::jlimit(
         -100.0f, 100.0f, sequenced(
             dusk::sequencer::filter1SallenKeyComponentVariationTargetChoice,
-            raw.filter1SallenKeyComponentVariation)));
-    sallenKeyComponentVariationValue[1].setTargetValue(juce::jlimit(
+            raw.filter1SallenKeyComponentVariation)), hard(filter1SallenKeyComponentVariationTargetChoice));
+    setModulatedTarget(sallenKeyComponentVariationValue[1], juce::jlimit(
         -100.0f, 100.0f, sequenced(
             dusk::sequencer::filter2SallenKeyComponentVariationTargetChoice,
-            raw.filter2SallenKeyComponentVariation)));
-    sallenKeyOpAmpSaturationValue[0].setTargetValue(juce::jlimit(
+            raw.filter2SallenKeyComponentVariation)), hard(filter2SallenKeyComponentVariationTargetChoice));
+    setModulatedTarget(sallenKeyOpAmpSaturationValue[0], juce::jlimit(
         0.0f, 100.0f, sequenced(
             dusk::sequencer::filter1SallenKeyOpAmpSaturationTargetChoice,
-            raw.filter1SallenKeyOpAmpSaturation)));
-    sallenKeyOpAmpSaturationValue[1].setTargetValue(juce::jlimit(
+            raw.filter1SallenKeyOpAmpSaturation)), hard(filter1SallenKeyOpAmpSaturationTargetChoice));
+    setModulatedTarget(sallenKeyOpAmpSaturationValue[1], juce::jlimit(
         0.0f, 100.0f, sequenced(
             dusk::sequencer::filter2SallenKeyOpAmpSaturationTargetChoice,
-            raw.filter2SallenKeyOpAmpSaturation)));
-    sallenKeyHighFrequencyDampingValue[0].setTargetValue(juce::jlimit(
+            raw.filter2SallenKeyOpAmpSaturation)), hard(filter2SallenKeyOpAmpSaturationTargetChoice));
+    setModulatedTarget(sallenKeyHighFrequencyDampingValue[0], juce::jlimit(
         0.0f, 100.0f, sequenced(
             dusk::sequencer::filter1SallenKeyHighFrequencyDampingTargetChoice,
-            raw.filter1SallenKeyHighFrequencyDamping)));
-    sallenKeyHighFrequencyDampingValue[1].setTargetValue(juce::jlimit(
+            raw.filter1SallenKeyHighFrequencyDamping)), hard(filter1SallenKeyHighFrequencyDampingTargetChoice));
+    setModulatedTarget(sallenKeyHighFrequencyDampingValue[1], juce::jlimit(
         0.0f, 100.0f, sequenced(
             dusk::sequencer::filter2SallenKeyHighFrequencyDampingTargetChoice,
-            raw.filter2SallenKeyHighFrequencyDamping)));
-    diodeLadderSaturationValue[0].setTargetValue(juce::jlimit(
+            raw.filter2SallenKeyHighFrequencyDamping)), hard(filter2SallenKeyHighFrequencyDampingTargetChoice));
+    setModulatedTarget(diodeLadderSaturationValue[0], juce::jlimit(
         0.0f, 100.0f, sequenced(
             dusk::sequencer::filter1DiodeLadderSaturationTargetChoice,
-            raw.filter1DiodeLadderSaturation)));
-    diodeLadderSaturationValue[1].setTargetValue(juce::jlimit(
+            raw.filter1DiodeLadderSaturation)), hard(filter1DiodeLadderSaturationTargetChoice));
+    setModulatedTarget(diodeLadderSaturationValue[1], juce::jlimit(
         0.0f, 100.0f, sequenced(
             dusk::sequencer::filter2DiodeLadderSaturationTargetChoice,
-            raw.filter2DiodeLadderSaturation)));
-    diodeLadderFeedbackClipValue[0].setTargetValue(juce::jlimit(
+            raw.filter2DiodeLadderSaturation)), hard(filter2DiodeLadderSaturationTargetChoice));
+    setModulatedTarget(diodeLadderFeedbackClipValue[0], juce::jlimit(
         0.0f, 100.0f, sequenced(
             dusk::sequencer::filter1DiodeLadderFeedbackClipTargetChoice,
-            raw.filter1DiodeLadderFeedbackClip)));
-    diodeLadderFeedbackClipValue[1].setTargetValue(juce::jlimit(
+            raw.filter1DiodeLadderFeedbackClip)), hard(filter1DiodeLadderFeedbackClipTargetChoice));
+    setModulatedTarget(diodeLadderFeedbackClipValue[1], juce::jlimit(
         0.0f, 100.0f, sequenced(
             dusk::sequencer::filter2DiodeLadderFeedbackClipTargetChoice,
-            raw.filter2DiodeLadderFeedbackClip)));
-    diodeLadderBiasValue[0].setTargetValue(juce::jlimit(
+            raw.filter2DiodeLadderFeedbackClip)), hard(filter2DiodeLadderFeedbackClipTargetChoice));
+    setModulatedTarget(diodeLadderBiasValue[0], juce::jlimit(
         -100.0f, 100.0f, sequenced(
             dusk::sequencer::filter1DiodeLadderBiasTargetChoice,
-            raw.filter1DiodeLadderBias)));
-    diodeLadderBiasValue[1].setTargetValue(juce::jlimit(
+            raw.filter1DiodeLadderBias)), hard(filter1DiodeLadderBiasTargetChoice));
+    setModulatedTarget(diodeLadderBiasValue[1], juce::jlimit(
         -100.0f, 100.0f, sequenced(
             dusk::sequencer::filter2DiodeLadderBiasTargetChoice,
-            raw.filter2DiodeLadderBias)));
-    diodeLadderStageTiltValue[0].setTargetValue(juce::jlimit(
+            raw.filter2DiodeLadderBias)), hard(filter2DiodeLadderBiasTargetChoice));
+    setModulatedTarget(diodeLadderStageTiltValue[0], juce::jlimit(
         -100.0f, 100.0f, sequenced(
             dusk::sequencer::filter1DiodeLadderStageTiltTargetChoice,
-            raw.filter1DiodeLadderStageTilt)));
-    diodeLadderStageTiltValue[1].setTargetValue(juce::jlimit(
+            raw.filter1DiodeLadderStageTilt)), hard(filter1DiodeLadderStageTiltTargetChoice));
+    setModulatedTarget(diodeLadderStageTiltValue[1], juce::jlimit(
         -100.0f, 100.0f, sequenced(
             dusk::sequencer::filter2DiodeLadderStageTiltTargetChoice,
-            raw.filter2DiodeLadderStageTilt)));
-    diodeLadderResonanceLossValue[0].setTargetValue(juce::jlimit(
+            raw.filter2DiodeLadderStageTilt)), hard(filter2DiodeLadderStageTiltTargetChoice));
+    setModulatedTarget(diodeLadderResonanceLossValue[0], juce::jlimit(
         0.0f, 100.0f, sequenced(
             dusk::sequencer::filter1DiodeLadderResonanceLossTargetChoice,
-            raw.filter1DiodeLadderResonanceLoss)));
-    diodeLadderResonanceLossValue[1].setTargetValue(juce::jlimit(
+            raw.filter1DiodeLadderResonanceLoss)), hard(filter1DiodeLadderResonanceLossTargetChoice));
+    setModulatedTarget(diodeLadderResonanceLossValue[1], juce::jlimit(
         0.0f, 100.0f, sequenced(
             dusk::sequencer::filter2DiodeLadderResonanceLossTargetChoice,
-            raw.filter2DiodeLadderResonanceLoss)));
-    diodeLadderResonanceCompensationValue[0].setTargetValue(juce::jlimit(
+            raw.filter2DiodeLadderResonanceLoss)), hard(filter2DiodeLadderResonanceLossTargetChoice));
+    setModulatedTarget(diodeLadderResonanceCompensationValue[0], juce::jlimit(
         0.0f, 100.0f, sequenced(
             dusk::sequencer::filter1DiodeLadderResonanceCompensationTargetChoice,
-            raw.filter1DiodeLadderResonanceCompensation)));
-    diodeLadderResonanceCompensationValue[1].setTargetValue(juce::jlimit(
+            raw.filter1DiodeLadderResonanceCompensation)), hard(filter1DiodeLadderResonanceCompensationTargetChoice));
+    setModulatedTarget(diodeLadderResonanceCompensationValue[1], juce::jlimit(
         0.0f, 100.0f, sequenced(
             dusk::sequencer::filter2DiodeLadderResonanceCompensationTargetChoice,
-            raw.filter2DiodeLadderResonanceCompensation)));
-    filterGainValue[0].setTargetValue(juce::jlimit(
+            raw.filter2DiodeLadderResonanceCompensation)), hard(filter2DiodeLadderResonanceCompensationTargetChoice));
+    setModulatedTarget(filterGainValue[0], juce::jlimit(
         -18.0f, 18.0f, sequenced(
             dusk::sequencer::filter1GainTargetChoice,
-            raw.filter1Gain)));
-    filterGainValue[1].setTargetValue(juce::jlimit(
+            raw.filter1Gain)), hard(filter1GainTargetChoice));
+    setModulatedTarget(filterGainValue[1], juce::jlimit(
         -18.0f, 18.0f, sequenced(
             dusk::sequencer::filter2GainTargetChoice,
-            raw.filter2Gain)));
-    steinerDiodeDriveValue[0].setTargetValue(juce::jlimit(
+            raw.filter2Gain)), hard(filter2GainTargetChoice));
+    setModulatedTarget(steinerDiodeDriveValue[0], juce::jlimit(
         0.0f, 100.0f, sequenced(
             dusk::sequencer::filter1SteinerDiodeDriveTargetChoice,
-            raw.filter1SteinerDiodeDrive)));
-    steinerDiodeDriveValue[1].setTargetValue(juce::jlimit(
+            raw.filter1SteinerDiodeDrive)), hard(filter1SteinerDiodeDriveTargetChoice));
+    setModulatedTarget(steinerDiodeDriveValue[1], juce::jlimit(
         0.0f, 100.0f, sequenced(
             dusk::sequencer::filter2SteinerDiodeDriveTargetChoice,
-            raw.filter2SteinerDiodeDrive)));
-    steinerFeedbackClipValue[0].setTargetValue(juce::jlimit(
+            raw.filter2SteinerDiodeDrive)), hard(filter2SteinerDiodeDriveTargetChoice));
+    setModulatedTarget(steinerFeedbackClipValue[0], juce::jlimit(
         0.0f, 100.0f, sequenced(
             dusk::sequencer::filter1SteinerFeedbackClipTargetChoice,
-            raw.filter1SteinerFeedbackClip)));
-    steinerFeedbackClipValue[1].setTargetValue(juce::jlimit(
+            raw.filter1SteinerFeedbackClip)), hard(filter1SteinerFeedbackClipTargetChoice));
+    setModulatedTarget(steinerFeedbackClipValue[1], juce::jlimit(
         0.0f, 100.0f, sequenced(
             dusk::sequencer::filter2SteinerFeedbackClipTargetChoice,
-            raw.filter2SteinerFeedbackClip)));
-    steinerBiasValue[0].setTargetValue(juce::jlimit(
+            raw.filter2SteinerFeedbackClip)), hard(filter2SteinerFeedbackClipTargetChoice));
+    setModulatedTarget(steinerBiasValue[0], juce::jlimit(
         -100.0f, 100.0f, sequenced(
             dusk::sequencer::filter1SteinerBiasTargetChoice,
-            raw.filter1SteinerBias)));
-    steinerBiasValue[1].setTargetValue(juce::jlimit(
+            raw.filter1SteinerBias)), hard(filter1SteinerBiasTargetChoice));
+    setModulatedTarget(steinerBiasValue[1], juce::jlimit(
         -100.0f, 100.0f, sequenced(
             dusk::sequencer::filter2SteinerBiasTargetChoice,
-            raw.filter2SteinerBias)));
-    steinerPoleSpreadValue[0].setTargetValue(juce::jlimit(
+            raw.filter2SteinerBias)), hard(filter2SteinerBiasTargetChoice));
+    setModulatedTarget(steinerPoleSpreadValue[0], juce::jlimit(
         -100.0f, 100.0f, sequenced(
             dusk::sequencer::filter1SteinerPoleSpreadTargetChoice,
-            raw.filter1SteinerPoleSpread)));
-    steinerPoleSpreadValue[1].setTargetValue(juce::jlimit(
+            raw.filter1SteinerPoleSpread)), hard(filter1SteinerPoleSpreadTargetChoice));
+    setModulatedTarget(steinerPoleSpreadValue[1], juce::jlimit(
         -100.0f, 100.0f, sequenced(
             dusk::sequencer::filter2SteinerPoleSpreadTargetChoice,
-            raw.filter2SteinerPoleSpread)));
-    steinerResonanceCurveValue[0].setTargetValue(juce::jlimit(
+            raw.filter2SteinerPoleSpread)), hard(filter2SteinerPoleSpreadTargetChoice));
+    setModulatedTarget(steinerResonanceCurveValue[0], juce::jlimit(
         -100.0f, 100.0f, sequenced(
             dusk::sequencer::filter1SteinerResonanceCurveTargetChoice,
-            raw.filter1SteinerResonanceCurve)));
-    steinerResonanceCurveValue[1].setTargetValue(juce::jlimit(
+            raw.filter1SteinerResonanceCurve)), hard(filter1SteinerResonanceCurveTargetChoice));
+    setModulatedTarget(steinerResonanceCurveValue[1], juce::jlimit(
         -100.0f, 100.0f, sequenced(
             dusk::sequencer::filter2SteinerResonanceCurveTargetChoice,
-            raw.filter2SteinerResonanceCurve)));
-    steinerResonanceCompensationValue[0].setTargetValue(juce::jlimit(
+            raw.filter2SteinerResonanceCurve)), hard(filter2SteinerResonanceCurveTargetChoice));
+    setModulatedTarget(steinerResonanceCompensationValue[0], juce::jlimit(
         0.0f, 100.0f, sequenced(
             dusk::sequencer::filter1SteinerResonanceCompensationTargetChoice,
-            raw.filter1SteinerResonanceCompensation)));
-    steinerResonanceCompensationValue[1].setTargetValue(juce::jlimit(
+            raw.filter1SteinerResonanceCompensation)), hard(filter1SteinerResonanceCompensationTargetChoice));
+    setModulatedTarget(steinerResonanceCompensationValue[1], juce::jlimit(
         0.0f, 100.0f, sequenced(
             dusk::sequencer::filter2SteinerResonanceCompensationTargetChoice,
-            raw.filter2SteinerResonanceCompensation)));
-    vactrolRiseValue[0].setTargetValue(juce::jlimit(
+            raw.filter2SteinerResonanceCompensation)), hard(filter2SteinerResonanceCompensationTargetChoice));
+    setModulatedTarget(vactrolRiseValue[0], juce::jlimit(
         0.0f, 100.0f, sequenced(
             dusk::sequencer::filter1VactrolRiseTargetChoice,
-            raw.filter1VactrolRise)));
-    vactrolRiseValue[1].setTargetValue(juce::jlimit(
+            raw.filter1VactrolRise)), hard(filter1VactrolRiseTargetChoice));
+    setModulatedTarget(vactrolRiseValue[1], juce::jlimit(
         0.0f, 100.0f, sequenced(
             dusk::sequencer::filter2VactrolRiseTargetChoice,
-            raw.filter2VactrolRise)));
-    vactrolFallValue[0].setTargetValue(juce::jlimit(
+            raw.filter2VactrolRise)), hard(filter2VactrolRiseTargetChoice));
+    setModulatedTarget(vactrolFallValue[0], juce::jlimit(
         0.0f, 100.0f, sequenced(
             dusk::sequencer::filter1VactrolFallTargetChoice,
-            raw.filter1VactrolFall)));
-    vactrolFallValue[1].setTargetValue(juce::jlimit(
+            raw.filter1VactrolFall)), hard(filter1VactrolFallTargetChoice));
+    setModulatedTarget(vactrolFallValue[1], juce::jlimit(
         0.0f, 100.0f, sequenced(
             dusk::sequencer::filter2VactrolFallTargetChoice,
-            raw.filter2VactrolFall)));
-    vactrolMemoryValue[0].setTargetValue(juce::jlimit(
+            raw.filter2VactrolFall)), hard(filter2VactrolFallTargetChoice));
+    setModulatedTarget(vactrolMemoryValue[0], juce::jlimit(
         0.0f, 100.0f, sequenced(
             dusk::sequencer::filter1VactrolMemoryTargetChoice,
-            raw.filter1VactrolMemory)));
-    vactrolMemoryValue[1].setTargetValue(juce::jlimit(
+            raw.filter1VactrolMemory)), hard(filter1VactrolMemoryTargetChoice));
+    setModulatedTarget(vactrolMemoryValue[1], juce::jlimit(
         0.0f, 100.0f, sequenced(
             dusk::sequencer::filter2VactrolMemoryTargetChoice,
-            raw.filter2VactrolMemory)));
-    vactrolLevelCouplingValue[0].setTargetValue(juce::jlimit(
+            raw.filter2VactrolMemory)), hard(filter2VactrolMemoryTargetChoice));
+    setModulatedTarget(vactrolLevelCouplingValue[0], juce::jlimit(
         0.0f, 100.0f, sequenced(
             dusk::sequencer::filter1VactrolLevelCouplingTargetChoice,
-            raw.filter1VactrolLevelCoupling)));
-    vactrolLevelCouplingValue[1].setTargetValue(juce::jlimit(
+            raw.filter1VactrolLevelCoupling)), hard(filter1VactrolLevelCouplingTargetChoice));
+    setModulatedTarget(vactrolLevelCouplingValue[1], juce::jlimit(
         0.0f, 100.0f, sequenced(
             dusk::sequencer::filter2VactrolLevelCouplingTargetChoice,
-            raw.filter2VactrolLevelCoupling)));
-    vactrolWarmthValue[0].setTargetValue(juce::jlimit(
+            raw.filter2VactrolLevelCoupling)), hard(filter2VactrolLevelCouplingTargetChoice));
+    setModulatedTarget(vactrolWarmthValue[0], juce::jlimit(
         0.0f, 100.0f, sequenced(
             dusk::sequencer::filter1VactrolWarmthTargetChoice,
-            raw.filter1VactrolWarmth)));
-    vactrolWarmthValue[1].setTargetValue(juce::jlimit(
+            raw.filter1VactrolWarmth)), hard(filter1VactrolWarmthTargetChoice));
+    setModulatedTarget(vactrolWarmthValue[1], juce::jlimit(
         0.0f, 100.0f, sequenced(
             dusk::sequencer::filter2VactrolWarmthTargetChoice,
-            raw.filter2VactrolWarmth)));
-    vactrolBleedValue[0].setTargetValue(juce::jlimit(
+            raw.filter2VactrolWarmth)), hard(filter2VactrolWarmthTargetChoice));
+    setModulatedTarget(vactrolBleedValue[0], juce::jlimit(
         0.0f, 100.0f, sequenced(
             dusk::sequencer::filter1VactrolBleedTargetChoice,
-            raw.filter1VactrolBleed)));
-    vactrolBleedValue[1].setTargetValue(juce::jlimit(
+            raw.filter1VactrolBleed)), hard(filter1VactrolBleedTargetChoice));
+    setModulatedTarget(vactrolBleedValue[1], juce::jlimit(
         0.0f, 100.0f, sequenced(
             dusk::sequencer::filter2VactrolBleedTargetChoice,
-            raw.filter2VactrolBleed)));
-    korg35ChipDriveValue[0].setTargetValue(juce::jlimit(
+            raw.filter2VactrolBleed)), hard(filter2VactrolBleedTargetChoice));
+    setModulatedTarget(korg35ChipDriveValue[0], juce::jlimit(
         0.0f, 100.0f, sequenced(
             dusk::sequencer::filter1Korg35ChipDriveTargetChoice,
-            raw.filter1Korg35ChipDrive)));
-    korg35ChipDriveValue[1].setTargetValue(juce::jlimit(
+            raw.filter1Korg35ChipDrive)), hard(filter1Korg35ChipDriveTargetChoice));
+    setModulatedTarget(korg35ChipDriveValue[1], juce::jlimit(
         0.0f, 100.0f, sequenced(
             dusk::sequencer::filter2Korg35ChipDriveTargetChoice,
-            raw.filter2Korg35ChipDrive)));
-    korg35FeedbackClipValue[0].setTargetValue(juce::jlimit(
+            raw.filter2Korg35ChipDrive)), hard(filter2Korg35ChipDriveTargetChoice));
+    setModulatedTarget(korg35FeedbackClipValue[0], juce::jlimit(
         0.0f, 100.0f, sequenced(
             dusk::sequencer::filter1Korg35FeedbackClipTargetChoice,
-            raw.filter1Korg35FeedbackClip)));
-    korg35FeedbackClipValue[1].setTargetValue(juce::jlimit(
+            raw.filter1Korg35FeedbackClip)), hard(filter1Korg35FeedbackClipTargetChoice));
+    setModulatedTarget(korg35FeedbackClipValue[1], juce::jlimit(
         0.0f, 100.0f, sequenced(
             dusk::sequencer::filter2Korg35FeedbackClipTargetChoice,
-            raw.filter2Korg35FeedbackClip)));
-    korg35BiasValue[0].setTargetValue(juce::jlimit(
+            raw.filter2Korg35FeedbackClip)), hard(filter2Korg35FeedbackClipTargetChoice));
+    setModulatedTarget(korg35BiasValue[0], juce::jlimit(
         -100.0f, 100.0f, sequenced(
             dusk::sequencer::filter1Korg35BiasTargetChoice,
-            raw.filter1Korg35Bias)));
-    korg35BiasValue[1].setTargetValue(juce::jlimit(
+            raw.filter1Korg35Bias)), hard(filter1Korg35BiasTargetChoice));
+    setModulatedTarget(korg35BiasValue[1], juce::jlimit(
         -100.0f, 100.0f, sequenced(
             dusk::sequencer::filter2Korg35BiasTargetChoice,
-            raw.filter2Korg35Bias)));
-    korg35FeedbackToneValue[0].setTargetValue(juce::jlimit(
+            raw.filter2Korg35Bias)), hard(filter2Korg35BiasTargetChoice));
+    setModulatedTarget(korg35FeedbackToneValue[0], juce::jlimit(
         0.0f, 100.0f, sequenced(
             dusk::sequencer::filter1Korg35FeedbackToneTargetChoice,
-            raw.filter1Korg35FeedbackTone)));
-    korg35FeedbackToneValue[1].setTargetValue(juce::jlimit(
+            raw.filter1Korg35FeedbackTone)), hard(filter1Korg35FeedbackToneTargetChoice));
+    setModulatedTarget(korg35FeedbackToneValue[1], juce::jlimit(
         0.0f, 100.0f, sequenced(
             dusk::sequencer::filter2Korg35FeedbackToneTargetChoice,
-            raw.filter2Korg35FeedbackTone)));
-    korg35BassLossValue[0].setTargetValue(juce::jlimit(
+            raw.filter2Korg35FeedbackTone)), hard(filter2Korg35FeedbackToneTargetChoice));
+    setModulatedTarget(korg35BassLossValue[0], juce::jlimit(
         0.0f, 100.0f, sequenced(
             dusk::sequencer::filter1Korg35BassLossTargetChoice,
-            raw.filter1Korg35BassLoss)));
-    korg35BassLossValue[1].setTargetValue(juce::jlimit(
+            raw.filter1Korg35BassLoss)), hard(filter1Korg35BassLossTargetChoice));
+    setModulatedTarget(korg35BassLossValue[1], juce::jlimit(
         0.0f, 100.0f, sequenced(
             dusk::sequencer::filter2Korg35BassLossTargetChoice,
-            raw.filter2Korg35BassLoss)));
-    korg35ResonanceCompensationValue[0].setTargetValue(juce::jlimit(
+            raw.filter2Korg35BassLoss)), hard(filter2Korg35BassLossTargetChoice));
+    setModulatedTarget(korg35ResonanceCompensationValue[0], juce::jlimit(
         0.0f, 100.0f, sequenced(
             dusk::sequencer::filter1Korg35ResonanceCompensationTargetChoice,
-            raw.filter1Korg35ResonanceCompensation)));
-    korg35ResonanceCompensationValue[1].setTargetValue(juce::jlimit(
+            raw.filter1Korg35ResonanceCompensation)), hard(filter1Korg35ResonanceCompensationTargetChoice));
+    setModulatedTarget(korg35ResonanceCompensationValue[1], juce::jlimit(
         0.0f, 100.0f, sequenced(
             dusk::sequencer::filter2Korg35ResonanceCompensationTargetChoice,
-            raw.filter2Korg35ResonanceCompensation)));
-    spectralCentreValue[0].setTargetValue(juce::jlimit(
+            raw.filter2Korg35ResonanceCompensation)), hard(filter2Korg35ResonanceCompensationTargetChoice));
+    setModulatedTarget(spectralCentreValue[0], juce::jlimit(
         40.0f, 8000.0f, sequenced(
             dusk::sequencer::filter1SpectralCentreTargetChoice,
-            raw.filter1SpectralCentre)));
-    spectralCentreValue[1].setTargetValue(juce::jlimit(
+            raw.filter1SpectralCentre)), hard(filter1SpectralCentreTargetChoice));
+    setModulatedTarget(spectralCentreValue[1], juce::jlimit(
         40.0f, 8000.0f, sequenced(
             dusk::sequencer::filter2SpectralCentreTargetChoice,
-            raw.filter2SpectralCentre)));
-    spectralSpanValue[0].setTargetValue(juce::jlimit(
+            raw.filter2SpectralCentre)), hard(filter2SpectralCentreTargetChoice));
+    setModulatedTarget(spectralSpanValue[0], juce::jlimit(
         0.5f, 6.0f, sequenced(
             dusk::sequencer::filter1SpectralSpanTargetChoice,
-            raw.filter1SpectralSpan)));
-    spectralSpanValue[1].setTargetValue(juce::jlimit(
+            raw.filter1SpectralSpan)), hard(filter1SpectralSpanTargetChoice));
+    setModulatedTarget(spectralSpanValue[1], juce::jlimit(
         0.5f, 6.0f, sequenced(
             dusk::sequencer::filter2SpectralSpanTargetChoice,
-            raw.filter2SpectralSpan)));
-    spectralDepthValue[0].setTargetValue(juce::jlimit(
+            raw.filter2SpectralSpan)), hard(filter2SpectralSpanTargetChoice));
+    setModulatedTarget(spectralDepthValue[0], juce::jlimit(
         0.0f, 100.0f, sequenced(
             dusk::sequencer::filter1SpectralDepthTargetChoice,
-            raw.filter1SpectralDepth)));
-    spectralDepthValue[1].setTargetValue(juce::jlimit(
+            raw.filter1SpectralDepth)), hard(filter1SpectralDepthTargetChoice));
+    setModulatedTarget(spectralDepthValue[1], juce::jlimit(
         0.0f, 100.0f, sequenced(
             dusk::sequencer::filter2SpectralDepthTargetChoice,
-            raw.filter2SpectralDepth)));
-    spectralBandsValue[0].setTargetValue(juce::jlimit(
+            raw.filter2SpectralDepth)), hard(filter2SpectralDepthTargetChoice));
+    setModulatedTarget(spectralBandsValue[0], juce::jlimit(
         2.0f, 8.0f, sequenced(
             dusk::sequencer::filter1SpectralBandsTargetChoice,
-            raw.filter1SpectralBands)));
-    spectralBandsValue[1].setTargetValue(juce::jlimit(
+            raw.filter1SpectralBands)), hard(filter1SpectralBandsTargetChoice));
+    setModulatedTarget(spectralBandsValue[1], juce::jlimit(
         2.0f, 8.0f, sequenced(
             dusk::sequencer::filter2SpectralBandsTargetChoice,
-            raw.filter2SpectralBands)));
-    spectralWidthValue[0].setTargetValue(juce::jlimit(
+            raw.filter2SpectralBands)), hard(filter2SpectralBandsTargetChoice));
+    setModulatedTarget(spectralWidthValue[0], juce::jlimit(
         0.0f, 100.0f, sequenced(
             dusk::sequencer::filter1SpectralWidthTargetChoice,
-            raw.filter1SpectralWidth)));
-    spectralWidthValue[1].setTargetValue(juce::jlimit(
+            raw.filter1SpectralWidth)), hard(filter1SpectralWidthTargetChoice));
+    setModulatedTarget(spectralWidthValue[1], juce::jlimit(
         0.0f, 100.0f, sequenced(
             dusk::sequencer::filter2SpectralWidthTargetChoice,
-            raw.filter2SpectralWidth)));
-    spectralPatternValue[0].setTargetValue(juce::jlimit(
+            raw.filter2SpectralWidth)), hard(filter2SpectralWidthTargetChoice));
+    setModulatedTarget(spectralPatternValue[0], juce::jlimit(
         0.0f, 100.0f, sequenced(
             dusk::sequencer::filter1SpectralPatternTargetChoice,
-            raw.filter1SpectralPattern)));
-    spectralPatternValue[1].setTargetValue(juce::jlimit(
+            raw.filter1SpectralPattern)), hard(filter1SpectralPatternTargetChoice));
+    setModulatedTarget(spectralPatternValue[1], juce::jlimit(
         0.0f, 100.0f, sequenced(
             dusk::sequencer::filter2SpectralPatternTargetChoice,
-            raw.filter2SpectralPattern)));
-    spectralShiftValue[0].setTargetValue(juce::jlimit(
+            raw.filter2SpectralPattern)), hard(filter2SpectralPatternTargetChoice));
+    setModulatedTarget(spectralShiftValue[0], juce::jlimit(
         -100.0f, 100.0f, sequenced(
             dusk::sequencer::filter1SpectralShiftTargetChoice,
-            raw.filter1SpectralShift)));
-    spectralShiftValue[1].setTargetValue(juce::jlimit(
+            raw.filter1SpectralShift)), hard(filter1SpectralShiftTargetChoice));
+    setModulatedTarget(spectralShiftValue[1], juce::jlimit(
         -100.0f, 100.0f, sequenced(
             dusk::sequencer::filter2SpectralShiftTargetChoice,
-            raw.filter2SpectralShift)));
-    spectralContrastValue[0].setTargetValue(juce::jlimit(
+            raw.filter2SpectralShift)), hard(filter2SpectralShiftTargetChoice));
+    setModulatedTarget(spectralContrastValue[0], juce::jlimit(
         0.0f, 100.0f, sequenced(
             dusk::sequencer::filter1SpectralContrastTargetChoice,
-            raw.filter1SpectralContrast)));
-    spectralContrastValue[1].setTargetValue(juce::jlimit(
+            raw.filter1SpectralContrast)), hard(filter1SpectralContrastTargetChoice));
+    setModulatedTarget(spectralContrastValue[1], juce::jlimit(
         0.0f, 100.0f, sequenced(
             dusk::sequencer::filter2SpectralContrastTargetChoice,
-            raw.filter2SpectralContrast)));
-    spectralTiltValue[0].setTargetValue(juce::jlimit(
+            raw.filter2SpectralContrast)), hard(filter2SpectralContrastTargetChoice));
+    setModulatedTarget(spectralTiltValue[0], juce::jlimit(
         -100.0f, 100.0f, sequenced(
             dusk::sequencer::filter1SpectralTiltTargetChoice,
-            raw.filter1SpectralTilt)));
-    spectralTiltValue[1].setTargetValue(juce::jlimit(
+            raw.filter1SpectralTilt)), hard(filter1SpectralTiltTargetChoice));
+    setModulatedTarget(spectralTiltValue[1], juce::jlimit(
         -100.0f, 100.0f, sequenced(
             dusk::sequencer::filter2SpectralTiltTargetChoice,
-            raw.filter2SpectralTilt)));
-    slopeValue[0].setTargetValue(juce::jlimit(
+            raw.filter2SpectralTilt)), hard(filter2SpectralTiltTargetChoice));
+    setModulatedTarget(slopeValue[0], juce::jlimit(
         6.0f, 48.0f, sequenced(
             dusk::sequencer::filter1SlopeTargetChoice,
-            raw.filter1Slope)));
-    slopeValue[1].setTargetValue(juce::jlimit(
+            raw.filter1Slope)), hard(filter1SlopeTargetChoice));
+    setModulatedTarget(slopeValue[1], juce::jlimit(
         6.0f, 48.0f, sequenced(
             dusk::sequencer::filter2SlopeTargetChoice,
-            raw.filter2Slope)));
-    filterEnabledValue[0].setTargetValue(
-        sequenced(dusk::sequencer::filter1EnabledTargetChoice, raw.filter1Enabled) >= 0.5f ? 1.0f : 0.0f);
-    filterEnabledValue[1].setTargetValue(
-        sequenced(dusk::sequencer::filter2EnabledTargetChoice, raw.filter2Enabled) >= 0.5f ? 1.0f : 0.0f);
-    mixValue.setTargetValue(juce::jlimit(
+            raw.filter2Slope)), hard(filter2SlopeTargetChoice));
+    setModulatedTarget(filterEnabledValue[0], 
+        sequenced(dusk::sequencer::filter1EnabledTargetChoice, raw.filter1Enabled) >= 0.5f ? 1.0f : 0.0f, hard(filter1EnabledTargetChoice));
+    setModulatedTarget(filterEnabledValue[1], 
+        sequenced(dusk::sequencer::filter2EnabledTargetChoice, raw.filter2Enabled) >= 0.5f ? 1.0f : 0.0f, hard(filter2EnabledTargetChoice));
+    setModulatedTarget(mixValue, juce::jlimit(
         0.0f, 1.0f, sequenced(dusk::sequencer::mixTargetChoice,
-            raw.mix) * 0.01f));
-    outputGainValue.setTargetValue(juce::Decibels::decibelsToGain(
-        sequenced(dusk::sequencer::outputTargetChoice, raw.output)));
+            raw.mix) * 0.01f), hard(mixTargetChoice));
+    setModulatedTarget(outputGainValue, juce::Decibels::decibelsToGain(
+        sequenced(dusk::sequencer::outputTargetChoice, raw.output)), hard(outputTargetChoice));
     const bool sequencedBypass = sequenced(dusk::sequencer::bypassTargetChoice, raw.bypass) >= 0.5f;
-    bypassValue.setTargetValue(sequencedBypass ? 1.0f : 0.0f);
+    setModulatedTarget(bypassValue, sequencedBypass ? 1.0f : 0.0f, hard(bypassTargetChoice));
 
     const std::array<const std::atomic<float>*, filterEngineCount> types {
         raw.filter1DistortionType, raw.filter2DistortionType
@@ -6119,10 +6124,10 @@ void DuskAudioProcessor::processBlock(
         raw.sequencerGateLongLength));
     const bool gateProcessing = gateEnabled || !sequencerGateEnvelopes.open();
     const double gateAttack = gateProcessing ? dusk::sequencer::gateSmoothingCoefficient(
-        juce::jlimit(1.0f, 100.0f, sequenced(dusk::sequencer::sequencerGateAttackTargetChoice,
+        juce::jlimit(0.0f, 100.0f, sequenced(dusk::sequencer::sequencerGateAttackTargetChoice,
             raw.sequencerGateAttack)), currentSampleRate) : 0.0f;
     const double gateRelease = gateProcessing ? dusk::sequencer::gateSmoothingCoefficient(
-        juce::jlimit(1.0f, 100.0f, sequenced(dusk::sequencer::sequencerGateReleaseTargetChoice,
+        juce::jlimit(0.0f, 100.0f, sequenced(dusk::sequencer::sequencerGateReleaseTargetChoice,
             raw.sequencerGateRelease)), currentSampleRate) : 0.0f;
     int gateActiveStep = -1;
 

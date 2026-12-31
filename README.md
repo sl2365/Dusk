@@ -431,7 +431,7 @@ Press the text on `SEQ` to show or hide the sequencer. Its green master LED enab
   - Env Played/Env Step do the same using the enabled ENV follower (INT or EXT). Trigger at 50%, rearm/release at 45% to prevent chatter. The shared follower's edge summary is consumed by the next audio block to avoid a feedback dependency when ENV controls are sequenced.
   - Forward, Reverse, Bounce, Random and Once remain available in all five modes. Step + Once stops advancing at the last step; switching modes/direction or disabling the clock resets the stepped traversal. Step modes hold the exact shaped step value; existing effect ramps still smooth the output. Gate Short/Long pulse lengths follow RATE; in triggered continuous modes HOST SYNC supplies tempo rather than locking position to host PPQ.
 - Enable Host Sync for tempo-locked rates, or disable it for the free/played behaviour.
-- SQ ATT and SQ REL smooth rising and falling modulation changes.
+- SQ ATT and SQ REL smooth rising and falling modulation changes. With both at zero (or in Step/Env Step mode), assigned targets at nonzero depth bypass the additional generic parameter ramps for hard steps; intrinsic filter/engine transitions remain intact.
 - **DEPTH:** -100% contracts steps to neutral, 0% restores the original curve and 100% expands them to full magnitude. Bipolar steps retain their sign (neutral steps expand positive). OFFSET shifts the transformed pattern without changing stored steps.
 - Cycle the polarity LED through Unipolar +, Bipolar and Unipolar - to choose how modulation moves its targets.
 - Set the three step colours with the Sequencer 1, Sequencer 2 and Sequencer 3 entries in the Theme Editor. Disabled modulation banks dim their grids and controls.
@@ -455,7 +455,7 @@ ENV uses the existing step-grid area, without enlarging the interface. The ENV r
 
 #### Gate steps
 
-The single shared Gate pattern uses SEQ 1 timing and operates even with all modulation banks or the master SEQ off. Each step can be Off, Short, Long or Rest. SHORT and LONG set the open duration; GT ATT and GT REL set independent 1–100 ms two-stage opening and closing times (Init 2 ms). Gate Mode selects OFF, INPUT (effect input), EFFECT (processed wet signal) or OUTPUT (combined output). Changing routes fades the previous one back to unity. Gate cells use the Sequencer 1 colour and dim when Gate is off.
+The single shared Gate pattern uses SEQ 1 timing and operates even with all modulation banks or the master SEQ off. Each step can be Off, Short, Long or Rest. SHORT and LONG set the open duration; GT ATT and GT REL set independent 0–100 ms opening and closing times (Init 2 ms); zero gives an instantaneous edge, while nonzero times use the two-stage envelope. Gate Mode selects OFF, INPUT (effect input), EFFECT (processed wet signal) or OUTPUT (combined output). Changing routes returns the previous one to unity using GT ATT (instantly at zero). Gate cells use the Sequencer 1 colour and dim when Gate is off.
 
 User sequences are stored as `.duskseq` files in the portable Sequences folder.
 
