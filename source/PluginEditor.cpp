@@ -2361,11 +2361,11 @@ public:
             power.getProperties().set("midiLearnId", dusk::sequencer::bankId("sequencerEnabled", choice));
             addAndMakeVisible(power);
         }
-        const std::array<juce::Component*, 36> components
+        const std::array<juce::Component*, 37> components
         {{ &hostSync, &bipolarButton,
            &animateButton, &gateModeButtons[0], &gateModeButtons[1],
            &gateModeButtons[2], &gateModeButtons[3],
-           &waveformBox, &userSequenceBox, &directionBox,
+           &waveformBox, &userSequenceBox, &directionBox, &directionModeBox,
            &rateSlider, &startSlider, &endSlider, &attackSlider,
            &releaseSlider, &peakSlider, &moveSlider,
            &startLabel, &endLabel, &attackLabel, &releaseLabel,
@@ -2380,6 +2380,7 @@ public:
         waveformBox.getProperties().set("midiLearnId", dusk::sequencer::bankId("sequencerWaveform", bankIndex));
         userSequenceBox.getProperties().set("midiLearnId", dusk::sequencer::bankId("sequencerUserSequence", bankIndex));
         directionBox.getProperties().set("midiLearnId", dusk::sequencer::bankId("sequencerDirection", bankIndex));
+        directionModeBox.getProperties().set("midiLearnId", dusk::sequencer::bankId("sequencerDirectionMode", bankIndex));
         hostSync.getProperties().set("midiLearnId", dusk::sequencer::bankId("sequencerHostSync", bankIndex));
         rangeLinkButton.getProperties().set("midiLearnId", dusk::sequencer::bankId("sequencerRangeLink", bankIndex));
         hostSync.setButtonText("HOST SYNC");
@@ -2391,6 +2392,8 @@ public:
         waveformBox.setName("Waveform");
         userSequenceBox.setName("User Sequence");
         directionBox.setName("Direction");
+        directionModeBox.setName("Direction Mode");
+        directionModeBox.setTooltip("Direction Mode: Normal runs continuously; Played runs from the start while MIDI notes are held; Step advances once per MIDI phrase or chord. Env Played runs while the envelope is active; Env Step advances once per envelope trigger (50% on, 45% rearm).");
         rateSlider.setName("Rate");
         startSlider.setName("Start");
         endSlider.setName("End");
@@ -2479,7 +2482,7 @@ public:
         startSlider.setTooltip("Set the first step in the playback range");
         rangeLinkButton.setTooltip("Link Start and End so the range moves without changing length");
         endSlider.setTooltip("Set the last step in the playback range");
-        directionBox.setTooltip("Choose the sequencer playback direction; Once plays the range once per MIDI note-on.");
+        directionBox.setTooltip("Direction: Choose how the sequence traverses its selected range (Forward, Reverse, Bounce, Random or Once). Once plays one pass; Step + Once holds the last step.");
         attackSlider.setTooltip("Smooth the rising edge between sequence steps");
         releaseSlider.setTooltip("Smooth the falling edge between sequence steps");
         peakSlider.setTooltip("Move all steps toward neutral or full scale; 0% restores the original curve");
@@ -2501,8 +2504,8 @@ public:
 
         // These headings are painted, so give them invisible help hit areas
         // with the same descriptions as their corresponding controls.
-        const std::array<juce::Component*, 2> headingControls
-        {{ &rateSlider, &directionBox }};
+        const std::array<juce::Component*, 1> headingControls
+        {{ &rateSlider }};
         for (size_t i = 0; i < headingControls.size(); ++i)
         {
             auto& heading = headingHelpAreas[i];
@@ -2579,10 +2582,14 @@ public:
         directionBox.addItem("Bounce", 2);
         directionBox.addItem("Forward", 1);
         directionBox.addItem("Once", 6);
-        directionBox.addItem("Played", 4);
+        directionModeBox.addItem("Env Played", 2);
+        directionModeBox.addItem("Env Step", 3);
+        directionModeBox.addItem("Normal", 1);
+        directionModeBox.addItem("Played", 4);
+        directionModeBox.addItem("Step", 5);
         directionBox.addItem("Random", 5);
         directionBox.addItem("Reverse", 3);
-        const std::array<juce::ComboBox*, 3> sequenceBoxes { &waveformBox, &userSequenceBox, &directionBox };
+        const std::array<juce::ComboBox*, 4> sequenceBoxes { &waveformBox, &userSequenceBox, &directionBox, &directionModeBox };
         for (auto* box : sequenceBoxes)
         {
             box->setJustificationType(juce::Justification::centred);
@@ -2596,7 +2603,9 @@ public:
             box->getProperties().set("compactClosedCombo", true);
         }
         directionAttachment = std::make_unique<dca::SortedChoiceAttachment>(
-            *processor.parameters.getParameter(dusk::sequencer::bankId("sequencerDirection", bankIndex)), directionBox);
+            *processor.parameters.getParameter(dusk::sequencer::bankId("sequencerDirection", bankIndex)), directionBox, 4, 1);
+        directionModeAttachment = std::make_unique<dca::SortedChoiceAttachment>(
+            *processor.parameters.getParameter(dusk::sequencer::bankId("sequencerDirectionMode", bankIndex)), directionModeBox);
         hostSyncAttachment = std::make_unique<
             juce::AudioProcessorValueTreeState::ButtonAttachment>(
                 processor.parameters, dusk::sequencer::bankId("sequencerHostSync", bankIndex), hostSync);
@@ -2921,8 +2930,6 @@ public:
         graphics.setFont(juce::FontOptions(10.5f, juce::Font::bold));
         graphics.drawText("RATE", 301, 11, 52, 13,
                           juce::Justification::centred);
-        graphics.drawText("DIRECTION", 472, 11, 100, 13,
-                          juce::Justification::centred);
         graphics.setColour(sequencerControlsEnabled
             ? duskTheme::ink(*this, knobLabelColour) : sequencerDisabledText(*this));
         graphics.drawText("STEPS", 12, 190, 58, 13,
@@ -2950,14 +2957,14 @@ public:
         waveformBox.setBounds(205, 19, 90, 20);
         userSequenceBox.setBounds(205, 49, 90, 20);
         headingHelpAreas[0].setBounds(301, 11, 52, 13);
-        headingHelpAreas[1].setBounds(472, 11, 100, 13);
         rateSlider.setBounds(305, 26, 44, 48);
         startLabel.setBounds(353, 11, 52, 13);
         startSlider.setBounds(357, 26, 44, 48);
         rangeLinkButton.setBounds(402, 33, 18, 18);
         endLabel.setBounds(419, 11, 52, 13);
         endSlider.setBounds(423, 26, 44, 48);
-        directionBox.setBounds(477, 33, 90, 20);
+        directionModeBox.setBounds(477, 19, 90, 20);
+        directionBox.setBounds(477, 49, 90, 20);
         shortGateLabel.setBounds(656, 11, 56, 13);
         shortGateSlider.setBounds(662, 26, 44, 48);
         longGateLabel.setBounds(714, 11, 56, 13);
@@ -3187,8 +3194,8 @@ private:
             control.setAlpha(! lit && iconOnly ? sequencerDisabledOpacity : 1.0f);
             control.repaint();
         };
-        for (auto* control : std::array<juce::Component*, 8> {{
-            &hostSync, &directionBox, &rateSlider, &startSlider, &endSlider,
+        for (auto* control : std::array<juce::Component*, 9> {{
+            &hostSync, &directionBox, &directionModeBox, &rateSlider, &startSlider, &endSlider,
             &startLabel, &endLabel, &rangeLinkButton }})
             setState(*control, timingOn, timingOn, control == &rangeLinkButton);
         for (auto* control : std::array<juce::Component*, 14> {{
@@ -3410,7 +3417,7 @@ private:
     juce::File displayedUserSequence;
     SteppedComboBox waveformBox;
     SteppedComboBox userSequenceBox;
-    SteppedComboBox directionBox;
+    SteppedComboBox directionBox, directionModeBox;
     juce::ToggleButton nudgeLeft;
     juce::ToggleButton nudgeRight;
     juce::ToggleButton gateNudgeLeft;
@@ -3425,7 +3432,7 @@ private:
     DetentedSlider shortGateSlider;
     DetentedSlider longGateSlider;
     DetentedSlider gateAttackSlider, gateReleaseSlider;
-    std::array<juce::Label, 2> headingHelpAreas;
+    std::array<juce::Label, 1> headingHelpAreas;
     ParameterDragLabel startLabel;
     ParameterDragLabel endLabel;
     ParameterDragLabel attackLabel;
@@ -3440,7 +3447,7 @@ private:
     std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>, 3> bankPowerAttachments;
     std::unique_ptr<juce::ParameterAttachment> bipolarModeAttachment,
         negativeModeAttachment, gateModeAttachment;
-    std::unique_ptr<dca::SortedChoiceAttachment> directionAttachment;
+    std::unique_ptr<dca::SortedChoiceAttachment> directionAttachment, directionModeAttachment;
     std::unique_ptr<SliderAttachment> rateAttachment, startAttachment,
         endAttachment, attackAttachment, releaseAttachment, peakAttachment,
         moveAttachment, shortGateAttachment, longGateAttachment, gateAttackAttachment, gateReleaseAttachment;
@@ -5243,7 +5250,7 @@ DuskAudioProcessorEditor::DuskAudioProcessorEditor(DuskAudioProcessor& p)
     logoMenuButton.onClick = [this] { showLogoZoomMenu(); };
     content.addAndMakeVisible(logoMenuButton);
 
-    versionLabel.setText("v1.34.1", juce::dontSendNotification);
+    versionLabel.setText("v1.34.3", juce::dontSendNotification);
     versionLabel.setJustificationType(juce::Justification::centred);
     versionLabel.setColour(juce::Label::textColourId, knobIndicatorColour);
     versionLabel.setFont(juce::Font(juce::FontOptions(8.5f,
@@ -6962,7 +6969,7 @@ DuskAudioProcessorEditor::DuskAudioProcessorEditor(DuskAudioProcessor& p)
     content.addAndMakeVisible(randomButton);
 
     information.setText(
-        "DUSK 1.34.1 | Theme and preset recall.",
+        "DUSK 1.34.3 | Theme and preset recall.",
         juce::dontSendNotification);
     information.setColour(juce::Label::textColourId,
                           juce::Colours::lightgrey);

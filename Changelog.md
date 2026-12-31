@@ -1,5 +1,17 @@
 # Dusk Changelog
 
+## 1.34.3 — Windows compilation fix — 31 December 2026
+
+- Prevent Windows min/max macro expansion in the new sequencer timing calculation and shared trigger helper (MSVC C2589). No DSP, UI, preset or parameter changes.
+
+## 1.34.2 — Sequencer Direction Modes — 31 December 2026
+
+- Split triggering from traversal: add independently selectable Env Played, Env Step, Normal, Played and Step modes per bank. Keep Forward, Reverse, Bounce, Random and Once in the direction menu.
+- Played runs from the beginning of the selected traversal until release; Step advances once per MIDI phrase and holds until the next phrase. ENV variants trigger from the shared follower with 50% rising / 45% falling hysteresis. Count chord phrases once, retain Gate independence and per-target phase/polarity.
+- Preserve legacy direction indices for host automation; migrate old Played presets/projects to Forward + Played. Default new mode Normal; retain all target IDs and existing preset completion.
+- Same shared trigger logic in Dusk and Template. Detector edge timing is one audio block delayed to avoid cyclic ENV/SEQ control dependencies; parameter modulation remains block-rate. Standalone phrase, ENV threshold, step traversal and existing sequencer/Gate tests passed; Windows and host verification outstanding.
+
+
 ## 1.34.1 — ENV layout, view recall and CPU efficiency — 30 December 2026
 
 - Match the ENV rotary size to the Gate controls, enlarge the graph and enclose the display and controls in a themed border. Move both waveform menus 5 px left.

@@ -3,6 +3,7 @@
 #include <JuceHeader.h>
 #include "DuskArchitectures.h"
 #include "DuskSequencer.h"
+#include "SequencerTrigger.h"
 #include "DuskEnvelope.h"
 #include "ThemePalette.h"
 #include <array>
@@ -315,7 +316,7 @@ private:
     juce::ValueTree factoryParameterState;
     juce::Result completeCompatibleState(juce::ValueTree&, bool hostState);
     
-    static constexpr int stateSchemaVersion = 30;
+    static constexpr int stateSchemaVersion = 31;
     static constexpr int filterEngineCount = 2;
     static constexpr int channelCount = 2;
     static constexpr int maximumLadderStages = 8;
@@ -620,6 +621,7 @@ private:
         std::atomic<float>* sequencerStart = nullptr;
         std::atomic<float>* sequencerEnd = nullptr;
         std::atomic<float>* sequencerDirection = nullptr;
+        std::atomic<float>* sequencerDirectionMode = nullptr;
         std::atomic<float>* sequencerBipolar = nullptr;
         std::atomic<float>* sequencerUnipolarNegative = nullptr;
         std::atomic<float>* sequencerAttack = nullptr;
@@ -807,7 +809,9 @@ private:
     static float nextNoiseSample(uint32_t& state) noexcept;
     static float sanitiseSample(float sample, float limit) noexcept;
 
-    struct BankClock { double freePhase = 0.0; int heldNotes = 0; bool onceRunning = false; };
+    using BankClock = dca::sequencerTrigger::Clock;
+    dca::sequencerTrigger::MidiPhraseTracker midiPhrases;
+    dca::sequencerTrigger::EnvelopeEdges envTriggerEdges;
     std::array<BankClock, dusk::sequencer::bankCount> bankClocks {};
     // Four six-bit fields (three banks and Gate); zero denotes no active step.
     std::atomic<std::uint32_t> lastProcessBlockMs { 0 };
